@@ -6,17 +6,19 @@ on:
       - master
       - "release/**"
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   format:
+    permissions:
+      contents: read
     name: format code 🐲
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout repository 🎉
         uses: actions/checkout@8ade135a41bc03ea155e62e844d188df1ea18608 # v4.1.0
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Install deps ⛓️

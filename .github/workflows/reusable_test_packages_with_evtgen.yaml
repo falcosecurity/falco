@@ -21,11 +21,12 @@ on:
         default: false
         type: boolean
 
-permissions:  
-  contents: read
+permissions: {}
 
 jobs:
   test-packages-with-event-generator:
+    permissions:
+      contents: read
     # See https://github.com/actions/runner/issues/409#issuecomment-1158849936
     # The pinned event-generator needs RUNNER_TEMP and /tmp on the same filesystem.
     runs-on: ${{ (inputs.arch == 'aarch64' && 'ubuntu-22.04-arm') || 'ubuntu-24.04' }}
@@ -38,12 +39,22 @@ jobs:
         inputs.arch,
         inputs.sanitizers == true && '-sanitizers' || '') }}
     steps:
-      # Checkout required in order to use the .github/actions/event-generator-tests action.
+      # A reusable workflow can have a caller in another repository. Get the
+      # SHA of the workflow that defines this job before loading its local action.
+      - name: Resolve the event-generator suite revision
+        id: suite
+        shell: bash
+        env:
+          JOB_CONTEXT: ${{ toJSON(job) }}
+        run: |
+          sha=$(jq -er '.workflow_sha | strings | select(test("^[0-9a-f]{40}$"))' <<< "$JOB_CONTEXT")
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
       - name: Checkout
         uses: actions/checkout@8ade135a41bc03ea155e62e844d188df1ea18608 # v4
         with:
           repository: falcosecurity/falco
-          ref: ${{ github.job_workflow_sha }}
+          ref: ${{ steps.suite.outputs.sha }}
           persist-credentials: false
 
       - name: Download binary
@@ -52,10 +63,12 @@ jobs:
           name: falco-${{ env.ARTIFACT_SUFFIX }}.tar.gz
 
       - name: Install Falco package
+        env:
+          PACKAGE_DIR: falco-${{ inputs.version }}-${{ inputs.arch }}
         run: |
           ls falco-*.tar.gz
           tar -xvf $(ls falco-*.tar.gz)
-          cd falco-${{ inputs.version }}-${{ inputs.arch }}
+          cd -- "$PACKAGE_DIR"
           sudo cp -r * /
 
       - name: Install kernel headers for the kmod driver

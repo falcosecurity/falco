@@ -22,11 +22,12 @@ on:
       - "ct.yaml"
       - "Makefile"
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   helm-check:
+    permissions:
+      contents: read
     name: Verify Helm Chart
     runs-on: ubuntu-latest
     steps:

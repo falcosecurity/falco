@@ -12,8 +12,7 @@ on:
       - .github/workflows/reusable_build_docker.yaml
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: image-trust-${{ github.ref }}
@@ -21,6 +20,8 @@ concurrency:
 
 jobs:
   build-and-test-images:
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:

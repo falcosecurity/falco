@@ -3,8 +3,7 @@ on:
   release:
     types: [published]
 
-permissions:
-  contents: read
+permissions: {}
 
 # Checks if any concurrent jobs is running for release CI and eventually cancel it.
 concurrency:
@@ -13,6 +12,8 @@ concurrency:
 
 jobs:
   release-settings:
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     outputs:
       is_latest: ${{ steps.get_settings.outputs.is_latest }}
@@ -54,24 +55,28 @@ jobs:
             print(f'bucket_suffix={bucket_suffix}', file=ofp)
 
   build-packages:
+    permissions:
+      contents: read
     needs: [release-settings]
     uses: ./.github/workflows/reusable_build_packages.yaml
     with:
       arch: x86_64
       version: ${{ github.event.release.tag_name }}
       use_jemalloc: true
-    secrets: inherit
 
   build-packages-arm64:
+    permissions:
+      contents: read
     needs: [release-settings]
     uses: ./.github/workflows/reusable_build_packages.yaml
     with:
       arch: aarch64
       version: ${{ github.event.release.tag_name }}
       use_jemalloc: true
-    secrets: inherit
 
   test-packages:
+    permissions:
+      contents: read
     needs: [release-settings, build-packages]
     uses: ./.github/workflows/reusable_test_packages.yaml
     # See https://github.com/falcosecurity/falco/pull/3482
@@ -88,6 +93,8 @@ jobs:
       version: ${{ github.event.release.tag_name }}
 
   test-packages-arm64:
+    permissions:
+      contents: read
     needs: [release-settings, build-packages-arm64]
     uses: ./.github/workflows/reusable_test_packages.yaml
     with:
@@ -95,6 +102,8 @@ jobs:
       version: ${{ github.event.release.tag_name }}
 
   test-packages-with-evtgen:
+    permissions:
+      contents: read
     needs: [release-settings, build-packages]
     uses: ./.github/workflows/reusable_test_packages_with_evtgen.yaml
     with:
@@ -102,6 +111,8 @@ jobs:
       version: ${{ github.event.release.tag_name }}
 
   test-packages-with-evtgen-arm64:
+    permissions:
+      contents: read
     needs: [release-settings, build-packages-arm64]
     uses: ./.github/workflows/reusable_test_packages_with_evtgen.yaml
     with:
@@ -117,10 +128,13 @@ jobs:
     with:
       bucket_suffix: ${{ needs.release-settings.outputs.bucket_suffix }}
       version: ${{ github.event.release.tag_name }}
-    secrets: inherit
+    secrets:
+      GPG_KEY: ${{ secrets.GPG_KEY }}
 
   # Both build-docker and its arm64 counterpart require build-packages because they use its output
   build-docker:
+    permissions:
+      contents: read
     needs: [release-settings, build-packages, publish-packages]
     uses: ./.github/workflows/reusable_build_docker.yaml
     with:
@@ -128,9 +142,10 @@ jobs:
       bucket_suffix: ${{ needs.release-settings.outputs.bucket_suffix }}
       version: ${{ github.event.release.tag_name }}
       tag: ${{ github.event.release.tag_name }}
-    secrets: inherit
 
   build-docker-arm64:
+    permissions:
+      contents: read
     needs: [release-settings, build-packages, publish-packages]
     uses: ./.github/workflows/reusable_build_docker.yaml
     with:
@@ -138,7 +153,6 @@ jobs:
       bucket_suffix: ${{ needs.release-settings.outputs.bucket_suffix }}
       version: ${{ github.event.release.tag_name }}
       tag: ${{ github.event.release.tag_name }}
-    secrets: inherit
 
   publish-docker:
     needs: [release-settings, build-docker, build-docker-arm64]
@@ -147,7 +161,6 @@ jobs:
       id-token: write
       contents: read
     uses: ./.github/workflows/reusable_publish_docker.yaml
-    secrets: inherit
     with:
       is_latest: ${{ needs.release-settings.outputs.is_latest == 'true' }}
       tag: ${{ github.event.release.tag_name }}
@@ -163,6 +176,8 @@ jobs:
     steps:
       - name: Clone repo
         uses: actions/checkout@8ade135a41bc03ea155e62e844d188df1ea18608 # v4.1.0
+        with:
+          persist-credentials: false
 
       - name: Extract LIBS and DRIVER versions
         run: |

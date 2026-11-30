@@ -6,8 +6,7 @@ on:
   schedule:
     - cron: '30 6 * * 1' # on each monday 6:30
 
-permissions:
-  contents: read
+permissions: {}
 
 # Checks if any concurrent jobs is running for kernels CI and eventually cancel it.
 concurrency:
@@ -37,6 +36,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
         with:
+          persist-credentials: false
           path: falco
 
       - name: Bump libs version and hash
@@ -63,4 +63,4 @@ jobs:
             NONE
             ```
           commit-message: 'update(cmake): update libs and driver to latest master.'
-          token: ${{ secrets.GITHUB_TOKEN }}	  
+          token: ${{ secrets.GITHUB_TOKEN }}
