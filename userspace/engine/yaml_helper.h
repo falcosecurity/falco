@@ -263,8 +263,41 @@ public:
 		return emitter.c_str() + 1;  // drop initial '[' char
 	}
 
+	/**
+	 * Same as dump(), with the scalar values of the nodes identified by keys replaced by
+	 * redacted. For a map or a sequence, all its scalar values are replaced.
+	 */
+	std::string dump_redacted(const std::vector<std::string>& keys,
+	                          const std::string& redacted) const {
+		yaml_helper copy;
+		copy.m_root = YAML::Clone(m_root);
+		for(const auto& key : keys) {
+			YAML::Node node;
+			copy.get_node(node, key);
+			redact_node(node, redacted);
+		}
+		return copy.dump();
+	}
+
 private:
 	YAML::Node m_root;
+
+	static void redact_node(YAML::Node node, const std::string& redacted) {
+		if(!node.IsDefined()) {
+			return;
+		}
+		if(node.IsScalar()) {
+			node = redacted;
+		} else if(node.IsMap()) {
+			for(auto it : node) {
+				redact_node(it.second, redacted);
+			}
+		} else if(node.IsSequence()) {
+			for(auto it : node) {
+				redact_node(it, redacted);
+			}
+		}
+	}
 
 	YAML::Node load_from_file_int(const std::string& path,
 	                              const nlohmann::json& schema,

@@ -93,6 +93,13 @@ if(BUILD_HTTP_OUTPUT)
 	endif()
 
 	list(APPEND FALCO_LIBRARIES "${CURL_LIBRARIES}")
+
+	# zlib is used to gzip-compress the request body.
+	if(USE_BUNDLED_ZLIB)
+		list(APPEND FALCO_DEPENDENCIES zlib)
+	endif()
+	list(APPEND FALCO_INCLUDE_DIRECTORIES "${ZLIB_INCLUDE}")
+	list(APPEND FALCO_LIBRARIES "${ZLIB_LIB}")
 endif()
 
 if(NOT EMSCRIPTEN AND NOT MINIMAL_BUILD)
