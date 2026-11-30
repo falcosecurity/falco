@@ -1,6 +1,4 @@
-# NOTE: it is UNSAFE to run ANY kind of script when using the pull_request_target trigger!
-# DO NOT TOUCH THIS FILE UNLESS THE TRIGGER IS CHANGED.
-# See warning in https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#pull_request_target.
+# This target workflow reads PR metadata. Never check out or execute PR code here.
 
 name: Engine version checks (weak)
 on:
@@ -9,16 +7,21 @@ on:
       - 'userspace/engine/*.cpp'
       - 'userspace/engine/*.h'
 
-permissions:  
-  contents: read
+permissions: {}
+
+concurrency:
+  group: engine-version-weakcheck-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
 
 jobs:
   paths-filter:
+    name: paths-filter
     runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read # List the files changed by the PR.
     outputs:
       engine_version_changed: ${{ steps.filter.outputs.engine_version }}
     steps:
-    - uses: actions/checkout@8ade135a41bc03ea155e62e844d188df1ea18608 # v4.1.0
     - uses: dorny/paths-filter@4512585405083f25c027a35db413c2b3b9006d50 # v2.11.1
       id: filter
       with:
@@ -27,18 +30,33 @@ jobs:
             - 'userspace/engine/falco_engine_version.h'
 
   check-engine-version-weak:
+    name: check-engine-version-weak
     runs-on: ubuntu-22.04
     permissions:
-      pull-requests: write
+      pull-requests: write # Create or refresh the engine version reminder.
     needs: paths-filter
     if: needs.paths-filter.outputs.engine_version_changed == 'false'
     steps:
       - name: Check driver Falco engine version
-        uses: mshick/add-pr-comment@7c0890544fb33b0bdd2e59467fbacb62e028a096 # v2.8.1
-        with:
-          message: |
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          REMINDER: |-
             This PR may bring feature or behavior changes in the Falco engine and may require the engine version to be bumped.
 
             Please double check **userspace/engine/falco_engine_version.h** file. See [versioning for FALCO_ENGINE_VERSION](https://github.com/falcosecurity/falco/blob/master/RELEASE.md#falco-repo-this-repo).
 
             /hold
+        with:
+          script: |
+            const marker = '<!-- falco-engine-version-weakcheck -->';
+            const body = marker + '\n\n' + process.env.REMINDER;
+            const legacyBody = '<!-- add-pr-comment:add-pr-comment -->\n\n' + process.env.REMINDER;
+            const pr = { ...context.repo, issue_number: context.issue.number };
+            const comments = await github.paginate(github.rest.issues.listComments, pr);
+            const existing = comments.find(c => c.user?.login === 'github-actions[bot]' &&
+              (c.body?.startsWith(marker) || c.body === legacyBody));
+            if (!existing) {
+              await github.rest.issues.createComment({ ...pr, body });
+            } else if (existing.body !== body) {
+              await github.rest.issues.updateComment({ ...context.repo, comment_id: existing.id, body });
+            }
