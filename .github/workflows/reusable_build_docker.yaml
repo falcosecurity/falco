@@ -25,11 +25,12 @@ on:
 # In this way, we don't need to publish any arch specific image,
 # and this "build" workflow is actually only building images.
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   build-docker:
+    permissions:
+      contents: read
     # See https://github.com/actions/runner/issues/409#issuecomment-1158849936
     runs-on: ${{ (inputs.arch == 'aarch64' && 'ubuntu-22.04-arm') || 'ubuntu-latest' }}
     env:
@@ -37,6 +38,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@8ade135a41bc03ea155e62e844d188df1ea18608 # v4.1.0
+        with:
+          persist-credentials: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f95db51fddba0c2d1ec667646a06c2ce06100226 # v3.0.0

@@ -6,8 +6,7 @@ on:
         description: "Falco version"
         value: ${{ jobs.fetch-version.outputs.version }}
 
-permissions:  
-  contents: read
+permissions: {}
 
 jobs:
   # We need to use an ubuntu-latest to fetch Falco version because
@@ -16,6 +15,8 @@ jobs:
   # But centos7 jobs have a git version too old and actions/checkout does not
   # fully clone the repo, but uses http rest api instead.
   fetch-version:
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     # Map the job outputs to step outputs
     outputs:
@@ -24,6 +25,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@8ade135a41bc03ea155e62e844d188df1ea18608 # v4.1.0
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Install build dependencies

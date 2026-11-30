@@ -8,11 +8,12 @@ on:
     paths-ignore:
       - "chart/falco/**"
 
-permissions:  
-  contents: read
+permissions: {}
 
 jobs:
   insecure-api:
+    permissions:
+      contents: read
     name: check-insecure-api
     runs-on: ubuntu-latest
     container:
@@ -21,6 +22,7 @@ jobs:
       - name: Checkout Falco ⤵️
         uses: actions/checkout@8ade135a41bc03ea155e62e844d188df1ea18608 # v4.1.0
         with:
+          persist-credentials: false
           fetch-depth: 0
       - name: Scan PR for insecure API usage 🕵️
         run: |

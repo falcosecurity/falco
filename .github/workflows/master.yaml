@@ -3,8 +3,7 @@ on:
   push:
     branches: [master]
 
-permissions:
-  contents: read
+permissions: {}
 
 # Checks if any concurrent jobs is running for master CI and eventually cancel it
 concurrency:
@@ -13,25 +12,31 @@ concurrency:
 
 jobs:
   fetch-version:
+    permissions:
+      contents: read
     uses: ./.github/workflows/reusable_fetch_version.yaml
 
   build-dev-packages:
+    permissions:
+      contents: read
     needs: [fetch-version]
     uses: ./.github/workflows/reusable_build_packages.yaml
     with:
       arch: x86_64
       version: ${{ needs.fetch-version.outputs.version }}
-    secrets: inherit
   
   build-dev-packages-arm64:
+    permissions:
+      contents: read
     needs: [fetch-version]
     uses: ./.github/workflows/reusable_build_packages.yaml
     with:
       arch: aarch64
       version: ${{ needs.fetch-version.outputs.version }}
-    secrets: inherit
 
   test-dev-packages:
+    permissions:
+      contents: read
     needs: [fetch-version, build-dev-packages]
     uses: ./.github/workflows/reusable_test_packages.yaml
     # See https://github.com/falcosecurity/falco/pull/3482
@@ -48,6 +53,8 @@ jobs:
       version: ${{ needs.fetch-version.outputs.version }}
   
   test-dev-packages-arm64:
+    permissions:
+      contents: read
     needs: [fetch-version, build-dev-packages-arm64]
     uses: ./.github/workflows/reusable_test_packages.yaml
     with:
@@ -55,6 +62,8 @@ jobs:
       version: ${{ needs.fetch-version.outputs.version }}
 
   test-dev-packages-with-evtgen:
+    permissions:
+      contents: read
     needs: [fetch-version, build-dev-packages]
     uses: ./.github/workflows/reusable_test_packages_with_evtgen.yaml
     with:
@@ -62,6 +71,8 @@ jobs:
       version: ${{ needs.fetch-version.outputs.version }}
 
   test-dev-packages-with-evtgen-arm64:
+    permissions:
+      contents: read
     needs: [fetch-version, build-dev-packages-arm64]
     uses: ./.github/workflows/reusable_test_packages_with_evtgen.yaml
     with:
@@ -78,9 +89,12 @@ jobs:
     with:
       bucket_suffix: '-dev'
       version: ${{ needs.fetch-version.outputs.version }}
-    secrets: inherit
+    secrets:
+      GPG_KEY: ${{ secrets.GPG_KEY }}
   
   build-dev-docker:
+    permissions:
+      contents: read
     needs: [fetch-version, publish-dev-packages]
     uses: ./.github/workflows/reusable_build_docker.yaml
     with:
@@ -88,9 +102,10 @@ jobs:
       bucket_suffix: '-dev'
       version: ${{ needs.fetch-version.outputs.version }}
       tag: master
-    secrets: inherit
 
   build-dev-docker-arm64:
+    permissions:
+      contents: read
     needs: [fetch-version, publish-dev-packages]
     uses: ./.github/workflows/reusable_build_docker.yaml
     with:
@@ -98,7 +113,6 @@ jobs:
       bucket_suffix: '-dev'
       version: ${{ needs.fetch-version.outputs.version }}
       tag: master
-    secrets: inherit
 
   publish-dev-docker:
     needs: [fetch-version, build-dev-docker, build-dev-docker-arm64]
@@ -109,4 +123,3 @@ jobs:
     uses: ./.github/workflows/reusable_publish_docker.yaml
     with:
       tag: master
-    secrets: inherit

@@ -3,17 +3,19 @@ on:
   pull_request:
     paths-ignore:
       - "chart/falco/**"
-permissions:  
-  contents: read
+permissions: {}
 
 jobs:
   staticanalysis:
+    permissions:
+      contents: read
     runs-on: ubuntu-22.04
 
     steps:
       - name: Checkout ⤵️
         uses: actions/checkout@8ade135a41bc03ea155e62e844d188df1ea18608 # v4.1.0
         with:
+          persist-credentials: false
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha }}
 

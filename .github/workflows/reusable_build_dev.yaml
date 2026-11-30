@@ -33,11 +33,12 @@ on:
         default: ''
         type: string
 
-permissions: 
-  contents: read
+permissions: {}
 
 jobs:
   build-and-test:
+    permissions:
+      contents: read
     # See https://github.com/actions/runner/issues/409#issuecomment-1158849936
     runs-on: ${{ (inputs.arch == 'aarch64' && 'ubuntu-22.04-arm') || 'ubuntu-22.04' }}
     outputs:
@@ -46,6 +47,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@8ade135a41bc03ea155e62e844d188df1ea18608 # v4.1.0
         with:
+          persist-credentials: false
           fetch-depth: 0
           ref: ${{ inputs.git_ref }}
 

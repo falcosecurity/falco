@@ -21,11 +21,12 @@ on:
         default: false
         type: boolean
 
-permissions:  
-  contents: read
+permissions: {}
 
 jobs:
   test-packages:
+    permissions:
+      contents: read
     # See https://github.com/actions/runner/issues/409#issuecomment-1158849936
     runs-on: ${{ (inputs.arch == 'aarch64' && 'ubuntu-22.04-arm') || 'ubuntu-latest' }}
     # note: keep it in-sync with the definition in reusable_test_packages_with_evtgen.yaml
@@ -69,7 +70,7 @@ jobs:
       - name: Run tests
         env:
           LSAN_OPTIONS: "intercept_tls_get_addr=0"
-        uses: falcosecurity/testing@main
+        uses: falcosecurity/testing@e8d1d128247ac06a7255abcc5c48dd780b9fbab0 # main
         with:
           test-falco: 'true'
           test-falcoctl: 'true'

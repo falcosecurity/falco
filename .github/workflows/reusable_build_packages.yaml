@@ -31,20 +31,25 @@ on:
         type: boolean
         default: false
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   test-package-scripts:
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@8ade135a41bc03ea155e62e844d188df1ea18608 # v4.1.0
+        with:
+          persist-credentials: false
 
       - name: Test DEB and RPM package scripts
         run: python3 scripts/packaging/test_package_scripts.py
 
   build-modern-bpf-skeleton:
+    permissions:
+      contents: read
     # See https://github.com/actions/runner/issues/409#issuecomment-1158849936
     runs-on: ${{ (inputs.arch == 'aarch64' && 'ubuntu-22.04-arm') || 'ubuntu-latest' }}
     needs: [test-package-scripts]
@@ -57,6 +62,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@8ade135a41bc03ea155e62e844d188df1ea18608 # v4.1.0
+        with:
+          persist-credentials: false
 
       - name: Build modern BPF skeleton
         run: |
@@ -72,6 +79,8 @@ jobs:
           retention-days: 1
 
   build-packages-release:
+    permissions:
+      contents: read
     # See https://github.com/actions/runner/issues/409#issuecomment-1158849936
     # Ubuntu 26.04's rpm package conflicts with the imported systemd RPM macros.
     runs-on: ${{ (inputs.arch == 'aarch64' && 'ubuntu-22.04-arm') || 'ubuntu-24.04' }}
@@ -90,6 +99,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@8ade135a41bc03ea155e62e844d188df1ea18608 # v4.1.0
+        with:
+          persist-credentials: false
 
       - name: Download skeleton
         uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
@@ -99,7 +110,7 @@ jobs:
 
       - name: Install zig
         if: ${{ !inputs.enable_sanitizers }}
-        uses: falcosecurity/libs/.github/actions/install-zig@master
+        uses: falcosecurity/libs/.github/actions/install-zig@01ead8298b572d9a7c1186c9e6d6e1926690c3c9 # master
 
       - name: Prepare project
         run: |
@@ -151,6 +162,8 @@ jobs:
             ${{ github.workspace }}/build/userspace/falco/falco.debug
 
   build-packages-debug:
+    permissions:
+      contents: read
     # See https://github.com/actions/runner/issues/409#issuecomment-1158849936
     runs-on: ${{ (inputs.arch == 'aarch64' && 'ubuntu-22.04-arm') || 'ubuntu-22.04' }}
     if: ${{ inputs.enable_debug == true }}
@@ -163,6 +176,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@8ade135a41bc03ea155e62e844d188df1ea18608 # v4.1.0
+        with:
+          persist-credentials: false
 
       - name: Download skeleton
         uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
@@ -172,7 +187,7 @@ jobs:
 
       - name: Install zig
         if: ${{ !inputs.enable_sanitizers }}
-        uses: falcosecurity/libs/.github/actions/install-zig@master
+        uses: falcosecurity/libs/.github/actions/install-zig@01ead8298b572d9a7c1186c9e6d6e1926690c3c9 # master
 
       - name: Prepare project
         run: |
@@ -203,6 +218,8 @@ jobs:
             ${{ github.workspace }}/build/falco-*.tar.gz
 
   build-packages-sanitizers:
+    permissions:
+      contents: read
     # See https://github.com/actions/runner/issues/409#issuecomment-1158849936
     runs-on: ${{ (inputs.arch == 'aarch64' && 'ubuntu-22.04-arm') || 'ubuntu-latest' }}
     if: ${{ inputs.enable_sanitizers == true }}
@@ -215,6 +232,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@8ade135a41bc03ea155e62e844d188df1ea18608 # v4.1.0
+        with:
+          persist-credentials: false
 
       - name: Download skeleton
         uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
@@ -252,6 +271,8 @@ jobs:
             ${{ github.workspace }}/build/falco-*.tar.gz
 
   build-musl-package:
+    permissions:
+      contents: read
     # x86_64 only for now
     if: ${{ inputs.arch == 'x86_64' }}
     runs-on: ubuntu-latest
@@ -269,6 +290,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@8ade135a41bc03ea155e62e844d188df1ea18608 # v4.1.0
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Prepare project
@@ -305,6 +327,8 @@ jobs:
             ${{ github.workspace }}/build/falco-${{ inputs.version }}-static-x86_64.tar.gz
 
   build-wasm-package:
+    permissions:
+      contents: read
     if: ${{ inputs.arch == 'x86_64' }}
     runs-on: ubuntu-22.04
     steps:
@@ -322,6 +346,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@8ade135a41bc03ea155e62e844d188df1ea18608 # v4.1.0
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Prepare project
@@ -356,12 +381,15 @@ jobs:
             ${{ github.workspace }}/build/falco-${{ inputs.version }}-wasm.tar.gz
 
   build-win32-package:
+    permissions:
+      contents: read
     if: ${{ inputs.arch == 'x86_64' }}
     runs-on: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@8ade135a41bc03ea155e62e844d188df1ea18608 # v4.1.0
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Install NSIS
@@ -394,12 +422,15 @@ jobs:
             ${{ github.workspace }}/build/userspace/falco/Release/falco.exe
 
   build-macos-package:
+    permissions:
+      contents: read
     if: ${{ inputs.arch == 'x86_64' }}
     runs-on: macos-latest
     steps:
       - name: Checkout
         uses: actions/checkout@8ade135a41bc03ea155e62e844d188df1ea18608 # v4.1.0
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Prepare project
