@@ -1,4 +1,8 @@
-# This target workflow reads PR metadata. Never check out or execute PR code here.
+# We use pull_request_target so the engine version reminder can be posted on PRs from forks.
+# WARNING: The reminder job has write access to pull requests in the base repository.
+# Read PR metadata through the API. Never check out or execute PR code here.
+# If a check needs to run PR code, use a separate read-only pull_request workflow.
+# See https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request_target
 
 name: Engine version checks (weak)
 on:
