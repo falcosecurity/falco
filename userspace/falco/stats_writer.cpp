@@ -92,6 +92,13 @@ bool stats_writer::init_ticker(uint32_t interval_msec, std::string& err) {
 
 	return true;
 }
+
+void stats_writer::stop_ticker() {
+	// A zero itimerval disarms the interval timer. init_ticker() replaces any
+	// timer armed by a previous call, so this is also safe before setup.
+	struct itimerval timer = {};
+	setitimer(ITIMER_REAL, &timer, NULL);
+}
 #endif
 
 #if defined(EMSCRIPTEN)
@@ -224,6 +231,9 @@ stats_writer::~stats_writer() {
 			timer_delete(s_timerid);
 			s_timerid_exists = false;
 		}
+#endif
+#if defined(__APPLE__)
+		stop_ticker();
 #endif
 	}
 }

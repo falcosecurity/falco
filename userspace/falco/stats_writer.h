@@ -122,6 +122,13 @@ public:
 	*/
 	static bool init_ticker(uint32_t interval_msec, std::string& err);
 
+#if defined(__APPLE__)
+	/*!
+	    \brief Disarms the periodic timer when metrics are shut down.
+	*/
+	static void stop_ticker();
+#endif
+
 	/*!
 	    \brief Returns the current value of the ticker.
 	    This function is thread-safe.
