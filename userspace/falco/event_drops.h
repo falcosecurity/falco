@@ -31,6 +31,19 @@ enum class syscall_evt_drop_action : uint8_t { DISREGARD = 0, LOG, ALERT, EXIT }
 
 using syscall_evt_drop_actions = std::unordered_set<syscall_evt_drop_action>;
 
+// A simulated drop must be reflected in the event count too: `n_evts` is
+// documented to contain `n_drops`, so the drop ratio must never divide by zero.
+inline void count_simulated_drop(scap_stats &delta) {
+	++delta.n_evts;
+	++delta.n_drops;
+}
+
+// The drop ratio consumed by process_event(). `count_simulated_drop()` counts a
+// simulated drop into both fields, so this stays finite on an idle engine.
+inline double drop_ratio(const scap_stats &delta) {
+	return static_cast<double>(delta.n_drops) / delta.n_evts;
+}
+
 class syscall_evt_drop_mgr {
 public:
 	syscall_evt_drop_mgr();
