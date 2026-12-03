@@ -45,8 +45,6 @@ namespace fs = std::filesystem;
 static std::atomic<stats_writer::ticker_t> s_timer((stats_writer::ticker_t)0);
 #if !defined(__APPLE__) && !defined(_WIN32)
 static timer_t s_timerid;
-#else
-static uint16_t s_timerid;
 #endif
 // note: Workaround for older GLIBC versions (< 2.35), where calling timer_delete()
 // with an invalid timer ID not returned by timer_create() causes a segfault because of
@@ -78,13 +76,28 @@ bool stats_writer::init_ticker(uint32_t interval_msec, std::string& err) {
 		return false;
 	}
 
-	struct sigevent sev = {};
-	/* Create the timer */
-	sev.sigev_notify = SIGEV_SIGNAL;
-	sev.sigev_signo = SIGALRM;
-	sev.sigev_value.sival_ptr = &s_timerid;
+	// macOS does not provide timer_create()/timer_settime(); ITIMER_REAL is the
+	// interval timer that delivers SIGALRM on this platform.
+	struct itimerval timer = {};
+	timer.it_value.tv_sec = interval_msec / 1000;
+	timer.it_value.tv_usec = (interval_msec % 1000) * 1000;
+	timer.it_interval = timer.it_value;
+
+	if(setitimer(ITIMER_REAL, &timer, NULL) == -1) {
+		char errbuf[256];
+		const char* errstr = falco_strerror_r(errno, errbuf, sizeof(errbuf));
+		err = std::string("Could not set up periodic timer: ") + errstr;
+		return false;
+	}
 
 	return true;
+}
+
+void stats_writer::stop_ticker() {
+	// A zero itimerval disarms the interval timer. init_ticker() replaces any
+	// timer armed by a previous call, so this is also safe before setup.
+	struct itimerval timer = {};
+	setitimer(ITIMER_REAL, &timer, NULL);
 }
 #endif
 
@@ -218,6 +231,9 @@ stats_writer::~stats_writer() {
 			timer_delete(s_timerid);
 			s_timerid_exists = false;
 		}
+#endif
+#if defined(__APPLE__)
+		stop_ticker();
 #endif
 	}
 }

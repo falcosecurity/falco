@@ -82,6 +82,10 @@ if(CMAKE_SYSTEM_NAME MATCHES "Linux")
 	)
 endif()
 
+if(APPLE)
+	target_sources(falco_unit_tests PRIVATE falco/test_stats_writer_ticker.cpp)
+endif()
+
 if(NOT WIN32 AND NOT EMSCRIPTEN)
 	target_sources(falco_unit_tests PRIVATE falco/test_outputs_program.cpp)
 endif()
