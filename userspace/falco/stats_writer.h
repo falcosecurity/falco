@@ -126,7 +126,7 @@ public:
 	    \brief Returns the current value of the ticker.
 	    This function is thread-safe.
 	*/
-	inline static ticker_t get_ticker();
+	static ticker_t get_ticker();
 
 private:
 	struct msg {
