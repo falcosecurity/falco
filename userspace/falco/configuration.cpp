@@ -16,6 +16,7 @@ limitations under the License.
 */
 
 #include <algorithm>
+#include <cctype>
 
 #include <list>
 #include <set>
@@ -40,7 +41,23 @@ limitations under the License.
 
 #include <re2/re2.h>
 
+#ifdef HAS_HTTP_OUTPUT
+#include <curl/curl.h>
+#endif
+
 namespace fs = std::filesystem;
+
+// Configuration keys holding secrets. A map key (`http_output.headers`) covers all its values.
+static const std::vector<std::string> secret_config_keys = {
+        "http_output.auth.basic.username",
+        "http_output.auth.basic.password",
+        "http_output.auth.bearer.token",
+        "http_output.auth.api_key.value",
+        "http_output.client_key_password",
+        "http_output.headers",
+};
+
+static const std::string redacted_value = "<redacted>";
 
 // Reference: https://digitalfortress.tech/tips/top-15-commonly-used-regex/
 static re2::RE2 ip_address_re(
@@ -157,7 +174,8 @@ config_loaded_res falco_configuration::init_from_file(
 }
 
 std::string falco_configuration::dump() {
-	return m_config.dump();
+	// The dump is meant to be shared (e.g. `--support`): never include secrets.
+	return m_config.dump_redacted(secret_config_keys, redacted_value);
 }
 
 // Load configs files to be included and merge them into current config
@@ -285,6 +303,284 @@ void falco_configuration::load_engine_config(const std::string &config_name) {
 	case engine_kind_t::NODRIVER:
 	default:
 		break;
+	}
+}
+
+namespace {
+
+// RFC 9110 field name: a token.
+bool is_valid_http_field_name(const std::string &name) {
+	static const std::string tchar_specials = "!#$%&'*+-.^_`|~";
+	if(name.empty()) {
+		return false;
+	}
+	for(unsigned char c : name) {
+		if(!std::isalnum(c) && tchar_specials.find(c) == std::string::npos) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// RFC 9110 field value: no control characters but tabs, and no leading or trailing whitespace.
+bool is_valid_http_field_value(const std::string &value) {
+	for(unsigned char c : value) {
+		if((c < 0x20 && c != '\t') || c == 0x7f) {
+			return false;
+		}
+	}
+	return value.empty() || (value.front() != ' ' && value.front() != '\t' && value.back() != ' ' &&
+	                         value.back() != '\t');
+}
+
+std::string to_lower(std::string s) {
+	std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return std::tolower(c); });
+	return s;
+}
+
+#ifdef HAS_HTTP_OUTPUT
+// Scheme that libcurl uses for `url`, guessed as libcurl does when it is omitted (e.g. `http` for
+// `example.com/hook`). Empty if the url cannot be parsed.
+std::string effective_url_scheme(std::string url) {
+	// The url may be quoted, see the http output.
+	if(url.size() >= 2 && (url.front() == '"' || url.front() == '\'') &&
+	   url.back() == url.front()) {
+		url = url.substr(1, url.size() - 2);
+	}
+	std::string scheme;
+	CURLU *h = curl_url();
+	if(h == nullptr) {
+		return scheme;
+	}
+	char *s = nullptr;
+	if(curl_url_set(h, CURLUPART_URL, url.c_str(), CURLU_GUESS_SCHEME | CURLU_NON_SUPPORT_SCHEME) ==
+	           CURLUE_OK &&
+	   curl_url_get(h, CURLUPART_SCHEME, &s, 0) == CURLUE_OK) {
+		scheme = to_lower(s);
+		curl_free(s);
+	}
+	curl_url_cleanup(h);
+	return scheme;
+}
+#endif
+
+}  // namespace
+
+bool falco_configuration::is_secret_key(const std::string &key) {
+	for(const auto &secret : secret_config_keys) {
+		// The secret itself, one of its children, or an object containing it
+		// (e.g. `http_output.auth={...}`).
+		if(key == secret || key.rfind(secret + ".", 0) == 0 || secret.rfind(key + ".", 0) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+std::string falco_configuration::redact_cmdline_option(const std::string &spec) {
+	auto pos = spec.find('=');
+	if(pos == std::string::npos || !is_secret_key(spec.substr(0, pos))) {
+		return spec;
+	}
+	return spec.substr(0, pos + 1) + redacted_value;
+}
+
+std::string falco_configuration::redact_cmdline(const std::vector<std::string> &args,
+                                                const std::vector<std::string> &config_options) {
+	// The `-o` values come from the command line parser, so that every syntax it accepts is
+	// covered (`-o v`, `-ov`, `--option=v`, grouped short options like `-Uov`, ...): the value
+	// ends the argument holding it.
+	std::vector<std::pair<std::string, std::string>> secrets;
+	for(const auto &option : config_options) {
+		auto redacted = redact_cmdline_option(option);
+		if(redacted != option) {
+			secrets.emplace_back(option, redacted);
+		}
+	}
+	std::string cmdline;
+	for(auto arg : args) {
+		for(const auto &secret : secrets) {
+			if(arg.size() >= secret.first.size() &&
+			   arg.compare(arg.size() - secret.first.size(), std::string::npos, secret.first) ==
+			           0) {
+				arg = arg.substr(0, arg.size() - secret.first.size()) + secret.second;
+				break;
+			}
+		}
+		if(!cmdline.empty()) {
+			cmdline += " ";
+		}
+		cmdline += arg;
+	}
+	return cmdline;
+}
+
+void falco_configuration::load_http_output_compression(const std::string &config_name,
+                                                       falco::outputs::config &http_output) {
+	// `compress_uploads` is deprecated: it keeps its legacy behavior (requesting a compressed
+	// response) and is independent from `compression`, which compresses the request body.
+	bool compress_uploads = m_config.get_scalar<bool>("http_output.compress_uploads", false);
+	if(m_config.is_defined("http_output.compress_uploads")) {
+		falco_logger::log(falco_logger::level::WARNING,
+		                  "Using deprecated config key 'http_output.compress_uploads'. It only "
+		                  "requests a compressed response; use 'http_output.compression: gzip' to "
+		                  "compress the request body.");
+	}
+	http_output.options["compress_uploads"] = compress_uploads ? "true" : "false";
+
+	std::string compression = m_config.get_scalar<std::string>("http_output.compression", "none");
+	if(compression != "none" && compression != "gzip") {
+		throw std::logic_error("Error reading config file (" + config_name + "): invalid value '" +
+		                       compression +
+		                       "' for 'http_output.compression', supported values are 'none' "
+		                       "and 'gzip'");
+	}
+	http_output.options["compression"] = compression;
+}
+
+void falco_configuration::load_http_output_auth(const std::string &config_name,
+                                                const std::string &url,
+                                                falco::outputs::config &http_output) {
+	static const std::vector<std::string> auth_types = {"basic", "bearer", "api_key"};
+	const std::string error_prefix = "Error reading config file (" + config_name + "): ";
+
+	const auto auth = m_config.get_scalar<YAML::Node>("http_output.auth", YAML::Node());
+	if(!auth.IsDefined() || auth.IsNull()) {
+		return;
+	}
+	if(!auth.IsMap()) {
+		throw std::logic_error(error_prefix + "'http_output.auth' must be a map");
+	}
+
+	// An unknown key (e.g. a typo) must not silently disable the authentication.
+	std::string auth_type;
+	for(const auto &it : auth) {
+		const auto key = it.first.as<std::string>();
+		if(std::find(auth_types.begin(), auth_types.end(), key) == auth_types.end()) {
+			throw std::logic_error(error_prefix + "unknown key '" + key +
+			                       "' in 'http_output.auth', supported keys are 'basic', "
+			                       "'bearer' and 'api_key'");
+		}
+		if(!auth_type.empty()) {
+			throw std::logic_error(error_prefix +
+			                       "only one of 'http_output.auth.basic', "
+			                       "'http_output.auth.bearer' and 'http_output.auth.api_key' "
+			                       "can be set");
+		}
+		if(!it.second.IsMap() && !it.second.IsNull()) {
+			throw std::logic_error(error_prefix + "'http_output.auth." + key + "' must be a map");
+		}
+		auth_type = key;
+	}
+	// `auth: {}` disables the authentication.
+	if(auth_type.empty()) {
+		return;
+	}
+
+	// Values are secrets: error messages only reference the key, never the value.
+	auto get_required = [&](const std::string &field) {
+		const std::string key = "http_output.auth." + auth_type + "." + field;
+		std::string value = m_config.get_scalar<std::string>(key, "");
+		if(value.empty()) {
+			throw std::logic_error(error_prefix + "'" + key + "' is required and cannot be empty");
+		}
+		http_output.options["auth." + auth_type + "." + field] = value;
+		return value;
+	};
+	auto check_field_value = [&](const std::string &field, const std::string &value) {
+		if(!is_valid_http_field_value(value)) {
+			throw std::logic_error(error_prefix + "'http_output.auth." + auth_type + "." + field +
+			                       "' is not a valid HTTP field value");
+		}
+	};
+
+	if(auth_type == "basic") {
+		// The credentials are base64-encoded, only the user-id has a constraint (RFC 7617).
+		if(get_required("username").find(':') != std::string::npos) {
+			throw std::logic_error(error_prefix +
+			                       "'http_output.auth.basic.username' cannot contain ':'");
+		}
+		get_required("password");
+	} else if(auth_type == "bearer") {
+		check_field_value("token", get_required("token"));
+	} else {
+		const std::string header = get_required("header");
+		if(!is_valid_http_field_name(header)) {
+			throw std::logic_error(error_prefix +
+			                       "'http_output.auth.api_key.header' is not a valid HTTP field "
+			                       "name");
+		}
+		// Cannot collide with the other headers generated by Falco.
+		const std::string lower_header = to_lower(header);
+		if(lower_header == "content-type" || lower_header == "content-encoding") {
+			throw std::logic_error(error_prefix +
+			                       "'http_output.auth.api_key.header' cannot be 'Content-Type' "
+			                       "or 'Content-Encoding'");
+		}
+		check_field_value("value", get_required("value"));
+	}
+	http_output.options["auth.type"] = auth_type;
+
+	// Credentials are only sent in clear text on explicit request.
+	bool allow_cleartext_auth =
+	        m_config.get_scalar<bool>("http_output.allow_cleartext_auth", false);
+#ifdef HAS_HTTP_OUTPUT
+	if(!allow_cleartext_auth && effective_url_scheme(url) != "https") {
+		throw std::logic_error(error_prefix +
+		                       "'http_output.auth' requires an https 'http_output.url'; set "
+		                       "'http_output.allow_cleartext_auth: true' to send the credentials "
+		                       "in clear text");
+	}
+#else
+	(void)url;
+	(void)allow_cleartext_auth;
+#endif
+}
+
+void falco_configuration::load_http_output_headers(const std::string &config_name,
+                                                   falco::outputs::config &http_output) {
+	const auto headers = m_config.get_scalar<YAML::Node>("http_output.headers", YAML::Node());
+	if(!headers.IsDefined() || headers.IsNull()) {
+		return;
+	}
+	const std::string error_prefix = "Error reading config file (" + config_name + "): ";
+	if(!headers.IsMap()) {
+		throw std::logic_error(error_prefix + "'http_output.headers' must be a map");
+	}
+	const bool gzip = http_output.options["compression"] == "gzip";
+	std::set<std::string> lowercase_names;
+	for(const auto &it : headers) {
+		const auto name = it.first.as<std::string>();
+		if(!is_valid_http_field_name(name)) {
+			throw std::logic_error(error_prefix + "invalid header name '" + name +
+			                       "' in 'http_output.headers'");
+		}
+		// Header names are case-insensitive.
+		const auto lowercase_name = to_lower(name);
+		if(!lowercase_names.insert(lowercase_name).second) {
+			throw std::logic_error(error_prefix + "header '" + name +
+			                       "' is set more than once in 'http_output.headers' (names are "
+			                       "case-insensitive)");
+		}
+		// The header must match the compressed body.
+		if(gzip && lowercase_name == "content-encoding") {
+			throw std::logic_error(error_prefix + "header '" + name +
+			                       "' cannot be set in 'http_output.headers' when "
+			                       "'http_output.compression' is 'gzip'");
+		}
+		// An empty (or null) value removes the header.
+		std::string value;
+		if(it.second.IsScalar()) {
+			value = it.second.as<std::string>();
+		} else if(!it.second.IsNull()) {
+			throw std::logic_error(error_prefix + "the value of header '" + name +
+			                       "' in 'http_output.headers' must be a string");
+		}
+		if(!is_valid_http_field_value(value)) {
+			throw std::logic_error(error_prefix + "the value of header '" + name +
+			                       "' in 'http_output.headers' is not a valid HTTP field value");
+		}
+		http_output.options["header." + name] = value;
 	}
 }
 
@@ -432,10 +728,12 @@ void falco_configuration::load_yaml(const std::string &config_name) {
 		                                              "/etc/ssl/certs/client.key");
 		http_output.options["client_key"] = client_key;
 
-		bool compress_uploads;
-		compress_uploads = m_config.get_scalar<bool>("http_output.compress_uploads", false);
-		http_output.options["compress_uploads"] =
-		        compress_uploads ? std::string("true") : std::string("false");
+		http_output.options["client_key_password"] =
+		        m_config.get_scalar<std::string>("http_output.client_key_password", "");
+
+		load_http_output_compression(config_name, http_output);
+		load_http_output_auth(config_name, url, http_output);
+		load_http_output_headers(config_name, http_output);
 
 		bool keep_alive;
 		keep_alive = m_config.get_scalar<bool>("http_output.keep_alive", false);

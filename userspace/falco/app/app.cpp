@@ -43,12 +43,10 @@ bool falco::app::run(int argc, char** argv, bool& restart, std::string& errstr) 
 	if(!s.options.parse(argc, argv, errstr)) {
 		return false;
 	}
-	for(char** arg = argv; *arg; arg++) {
-		if(s.cmdline.size() > 0) {
-			s.cmdline += " ";
-		}
-		s.cmdline += *arg;
-	}
+	// The command line is only used for diagnostics (logs, `--support`): redact the secrets set
+	// with `-o`.
+	s.cmdline = falco_configuration::redact_cmdline(std::vector<std::string>(argv, argv + argc),
+	                                                s.options.cmdline_config_options);
 	return falco::app::run(s, restart, errstr);
 }
 

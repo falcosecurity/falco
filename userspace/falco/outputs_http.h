@@ -37,6 +37,9 @@ private:
 	CURL *m_curl;
 	struct curl_slist *m_http_headers;
 	uint8_t m_max_consecutive_timeouts;
+	bool m_gzip;
+	// Holds the compressed request body; libcurl does not copy it.
+	std::string m_compressed_body;
 };
 
 }  // namespace outputs

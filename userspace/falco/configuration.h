@@ -120,7 +120,18 @@ public:
 	                                    const std::vector<std::string>& cmdline_options,
 	                                    const std::string& filename = "default");
 
+	// Dump the configuration, with the secret values redacted.
 	std::string dump();
+
+	// Whether setting this configuration key (with `-o`) can set a secret.
+	static bool is_secret_key(const std::string& key);
+
+	// Redact the value of a `-o <key>=<value>` command line option setting a secret.
+	static std::string redact_cmdline_option(const std::string& spec);
+
+	// Join the command line arguments, redacting the secrets set by the parsed `-o` options.
+	static std::string redact_cmdline(const std::vector<std::string>& args,
+	                                  const std::vector<std::string>& config_options);
 
 	static void read_rules_file_directory(const std::string& path,
 	                                      std::list<std::string>& rules_filenames,
@@ -230,6 +241,13 @@ private:
 	void load_yaml(const std::string& config_name);
 	void init_logger();
 	void load_engine_config(const std::string& config_name);
+	void load_http_output_compression(const std::string& config_name,
+	                                  falco::outputs::config& http_output);
+	void load_http_output_auth(const std::string& config_name,
+	                           const std::string& url,
+	                           falco::outputs::config& http_output);
+	void load_http_output_headers(const std::string& config_name,
+	                              falco::outputs::config& http_output);
 	void init_cmdline_options(const std::vector<std::string>& cmdline_options);
 	void load_cmdline_config_files(const std::vector<std::string>& cmdline_options);
 
