@@ -201,9 +201,22 @@ TEST(ConfigurationHttpOutputOptions, validates_http_url_for_unix_socket) {
 
 	EXPECT_NO_THROW(
 	        falco_config.init_from_content(base + "  url: \"https://example.com/events\"\n", {}));
+	// Schemes are case-insensitive, and a port, userinfo or an IPv6 literal are accepted.
+	EXPECT_NO_THROW(
+	        falco_config.init_from_content(base + "  url: \"HTTP://example.com/events\"\n", {}));
+	EXPECT_NO_THROW(
+	        falco_config.init_from_content(base + "  url: \"http://localhost:8080/events\"\n", {}));
+	EXPECT_NO_THROW(falco_config.init_from_content(
+	        base + "  url: \"http://user:pass@example.com/events\"\n",
+	        {}));
+	EXPECT_NO_THROW(
+	        falco_config.init_from_content(base + "  url: \"http://[::1]:8080/events\"\n", {}));
+
 	EXPECT_THROW(falco_config.init_from_content(base + "  url: \"ftp://example.com/events\"\n", {}),
 	             std::logic_error);
 	EXPECT_THROW(falco_config.init_from_content(base + "  url: \"http:///events\"\n", {}),
+	             std::logic_error);
+	EXPECT_THROW(falco_config.init_from_content(base + "  url: \"http://:8080/events\"\n", {}),
 	             std::logic_error);
 	EXPECT_THROW(falco_config.init_from_content(base + "  url: \"not-a-url\"\n", {}),
 	             std::logic_error);
