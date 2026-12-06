@@ -23,6 +23,7 @@ limitations under the License.
 
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -30,7 +31,6 @@ limitations under the License.
 #include <string>
 #include <sys/socket.h>
 #include <thread>
-#include <unistd.h>
 
 namespace {
 
@@ -42,30 +42,86 @@ struct curl_global_initializer {
 
 const curl_global_initializer g_curl_global_initializer;
 
-// Short unique directory: sun_path is limited to 108 bytes.
-std::string unique_socket_directory() {
-	static std::atomic<unsigned> counter{0};
-	return "/tmp/falco-uds-" + std::to_string(getpid()) + "-" + std::to_string(counter++);
-}
-
+// Creates a private, short directory with mkdtemp(), so that cleanup only removes
+// what this test created (sun_path is limited to 108 bytes on Linux).
 class temp_socket_directory {
 public:
-	temp_socket_directory(): m_directory(unique_socket_directory()) {
-		std::filesystem::create_directories(m_directory);
+	temp_socket_directory() {
+		char directory[] = "/tmp/falco-uds-XXXXXX";
+		const auto created = ::mkdtemp(directory);
+		if(created != nullptr) {
+			m_directory = created;
+		}
 	}
 
 	~temp_socket_directory() {
-		std::error_code ec;
-		std::filesystem::remove_all(m_directory, ec);
+		if(!m_directory.empty()) {
+			std::error_code ec;
+			std::filesystem::remove_all(m_directory, ec);
+		}
 	}
 
 	temp_socket_directory(const temp_socket_directory &) = delete;
 	temp_socket_directory &operator=(const temp_socket_directory &) = delete;
 
+	bool valid() const { return !m_directory.empty(); }
 	std::string child(const std::string &name) const { return m_directory + "/" + name; }
 
 private:
 	std::string m_directory;
+};
+
+// Owns an httplib server and its serving thread. The server is started in a
+// background thread and the constructor of the fixture waits until it is
+// listening; stop() and join() always run on destruction, also when a test fails
+// before reaching its cleanup code.
+class http_server {
+public:
+	http_server() = default;
+	~http_server() { stop(); }
+
+	http_server(const http_server &) = delete;
+	http_server &operator=(const http_server &) = delete;
+
+	bool start_unix(const std::string &socket_path) {
+		m_server.set_address_family(AF_UNIX);
+		if(!m_server.bind_to_port(socket_path, 80)) {
+			return false;
+		}
+		start_serving();
+		return true;
+	}
+
+	bool start_tcp() {
+		m_port = m_server.bind_to_any_port("127.0.0.1");
+		if(m_port <= 0) {
+			return false;
+		}
+		start_serving();
+		return true;
+	}
+
+	httplib::Server &server() { return m_server; }
+	int port() const { return m_port; }
+
+	void stop() {
+		m_server.stop();
+		if(m_thread.joinable()) {
+			m_thread.join();
+		}
+	}
+
+private:
+	void start_serving() {
+		m_thread = std::thread([this] { m_server.listen_after_bind(); });
+		// Ensure the accept loop is running before returning: stopping the server
+		// before listen_after_bind() starts would leave join() waiting forever.
+		m_server.wait_until_ready();
+	}
+
+	httplib::Server m_server;
+	std::thread m_thread;
+	int m_port = -1;
 };
 
 falco::outputs::config http_config(const std::string &url, const std::string &unix_socket_path) {
@@ -100,39 +156,6 @@ falco::outputs::message alert_message(const std::string &content) {
 	return msg;
 }
 
-// Minimal HTTP server listening on a file system unix domain socket.
-class unix_socket_http_server {
-public:
-	unix_socket_http_server(): m_path(m_directory.child("s")) {}
-
-	~unix_socket_http_server() { stop(); }
-
-	bool start() {
-		m_server.set_address_family(AF_UNIX);
-		if(!m_server.bind_to_port(m_path, 80)) {
-			return false;
-		}
-		m_thread = std::thread([this] { m_server.listen_after_bind(); });
-		return true;
-	}
-
-	void stop() {
-		m_server.stop();
-		if(m_thread.joinable()) {
-			m_thread.join();
-		}
-	}
-
-	httplib::Server &server() { return m_server; }
-	const std::string &path() const { return m_path; }
-
-private:
-	temp_socket_directory m_directory;
-	std::string m_path;
-	httplib::Server m_server;
-	std::thread m_thread;
-};
-
 struct received_request {
 	std::string path;
 	std::string host;
@@ -160,14 +183,18 @@ std::future<received_request> capture_post(httplib::Server &server) {
 }  // namespace
 
 TEST(OutputsHttp, posts_alert_over_unix_socket) {
-	unix_socket_http_server server;
+	temp_socket_directory directory;
+	ASSERT_TRUE(directory.valid());
+	const std::string socket_path = directory.child("s");
+
+	http_server server;
 	auto received = capture_post(server.server());
-	ASSERT_TRUE(server.start());
+	ASSERT_TRUE(server.start_unix(socket_path));
 
 	falco::outputs::output_http out;
 	falco::outputs::abstract_output &output = out;
 	std::string err;
-	ASSERT_TRUE(output.init(http_config("http://localhost/events", server.path()),
+	ASSERT_TRUE(output.init(http_config("http://localhost/events", socket_path),
 	                        false,
 	                        "host",
 	                        true,
@@ -187,13 +214,18 @@ TEST(OutputsHttp, posts_alert_over_unix_socket) {
 }
 
 TEST(OutputsHttp, follows_symlink_to_unix_socket) {
-	unix_socket_http_server server;
-	auto received = capture_post(server.server());
-	ASSERT_TRUE(server.start());
+	temp_socket_directory server_directory;
+	ASSERT_TRUE(server_directory.valid());
+	const std::string socket_path = server_directory.child("s");
 
-	temp_socket_directory directory;
-	const std::string link = directory.child("link");
-	std::filesystem::create_symlink(server.path(), link);
+	http_server server;
+	auto received = capture_post(server.server());
+	ASSERT_TRUE(server.start_unix(socket_path));
+
+	temp_socket_directory link_directory;
+	ASSERT_TRUE(link_directory.valid());
+	const std::string link = link_directory.child("link");
+	std::filesystem::create_symlink(socket_path, link);
 
 	falco::outputs::output_http out;
 	falco::outputs::abstract_output &output = out;
@@ -212,29 +244,30 @@ TEST(OutputsHttp, follows_symlink_to_unix_socket) {
 }
 
 TEST(OutputsHttp, never_falls_back_to_tcp) {
-	httplib::Server tcp;
+	http_server tcp;
 	std::atomic<bool> tcp_request_received{false};
-	tcp.Post("/events", [&tcp_request_received](const httplib::Request &, httplib::Response &res) {
-		tcp_request_received = true;
-		res.status = 200;
-	});
-	const int port = tcp.bind_to_any_port("127.0.0.1");
-	ASSERT_GT(port, 0);
-	std::thread tcp_thread([&tcp] { tcp.listen_after_bind(); });
+	tcp.server().Post("/events",
+	                  [&tcp_request_received](const httplib::Request &, httplib::Response &res) {
+		                  tcp_request_received = true;
+		                  res.status = 200;
+	                  });
+	ASSERT_TRUE(tcp.start_tcp());
 
 	temp_socket_directory directory;
+	ASSERT_TRUE(directory.valid());
 	const std::string missing_socket = directory.child("missing");
 
 	falco::outputs::output_http out;
 	falco::outputs::abstract_output &output = out;
 	std::string err;
 	// A missing socket is not a configuration error, but it must not turn into TCP.
-	ASSERT_TRUE(output.init(
-	        http_config("http://127.0.0.1:" + std::to_string(port) + "/events", missing_socket),
-	        false,
-	        "host",
-	        true,
-	        err))
+	ASSERT_TRUE(
+	        output.init(http_config("http://127.0.0.1:" + std::to_string(tcp.port()) + "/events",
+	                                missing_socket),
+	                    false,
+	                    "host",
+	                    true,
+	                    err))
 	        << err;
 
 	auto msg = alert_message("must not reach tcp");
@@ -242,12 +275,12 @@ TEST(OutputsHttp, never_falls_back_to_tcp) {
 	output.cleanup();
 
 	tcp.stop();
-	tcp_thread.join();
 	EXPECT_FALSE(tcp_request_received.load());
 }
 
 TEST(OutputsHttp, rejects_path_that_is_not_a_socket) {
 	temp_socket_directory directory;
+	ASSERT_TRUE(directory.valid());
 	const std::string file = directory.child("file");
 	{
 		std::ofstream out(file);
@@ -264,6 +297,7 @@ TEST(OutputsHttp, rejects_path_that_is_not_a_socket) {
 
 TEST(OutputsHttp, rejects_directory_as_socket_path) {
 	temp_socket_directory directory;
+	ASSERT_TRUE(directory.valid());
 	const std::string dir = directory.child("dir");
 	std::filesystem::create_directories(dir);
 
