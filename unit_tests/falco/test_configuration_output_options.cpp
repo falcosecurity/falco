@@ -127,6 +127,18 @@ TEST(ConfigurationRuleOutputOptions, cli_options) {
 
 TEST(ConfigurationHttpOutputOptions, parse_unix_socket_path) {
 	falco_configuration falco_config;
+#if defined(_WIN32)
+	// Unix domain sockets are not supported on Windows: a nonempty path is rejected
+	// while loading the configuration.
+	EXPECT_THROW(falco_config.init_from_content(R"(
+http_output:
+  enabled: true
+  url: "http://localhost/events"
+  unix_socket_path: "/run/falco-consumer/events.sock"
+)",
+	                                            {}),
+	             std::logic_error);
+#else
 	ASSERT_NO_THROW(falco_config.init_from_content(R"(
 http_output:
   enabled: true
@@ -140,6 +152,7 @@ http_output:
 	EXPECT_EQ(falco_config.m_outputs[0].options["url"], "http://localhost/events");
 	EXPECT_EQ(falco_config.m_outputs[0].options["unix_socket_path"],
 	          "/run/falco-consumer/events.sock");
+#endif
 }
 
 TEST(ConfigurationHttpOutputOptions, unix_socket_path_defaults_to_empty) {
@@ -155,6 +168,7 @@ http_output:
 	EXPECT_EQ(falco_config.m_outputs[0].options["unix_socket_path"], "");
 }
 
+#if !defined(_WIN32)
 TEST(ConfigurationHttpOutputOptions, rejects_relative_unix_socket_path) {
 	falco_configuration falco_config;
 	EXPECT_THROW(falco_config.init_from_content(R"(
@@ -177,3 +191,21 @@ TEST(ConfigurationHttpOutputOptions, rejects_too_long_unix_socket_path) {
 	        std::string(200, 'a') + "\"\n";
 	EXPECT_THROW(falco_config.init_from_content(config, {}), std::logic_error);
 }
+
+TEST(ConfigurationHttpOutputOptions, validates_http_url_for_unix_socket) {
+	falco_configuration falco_config;
+	const std::string base =
+	        "http_output:\n"
+	        "  enabled: true\n"
+	        "  unix_socket_path: \"/run/falco-consumer/events.sock\"\n";
+
+	EXPECT_NO_THROW(
+	        falco_config.init_from_content(base + "  url: \"https://example.com/events\"\n", {}));
+	EXPECT_THROW(falco_config.init_from_content(base + "  url: \"ftp://example.com/events\"\n", {}),
+	             std::logic_error);
+	EXPECT_THROW(falco_config.init_from_content(base + "  url: \"http:///events\"\n", {}),
+	             std::logic_error);
+	EXPECT_THROW(falco_config.init_from_content(base + "  url: \"not-a-url\"\n", {}),
+	             std::logic_error);
+}
+#endif

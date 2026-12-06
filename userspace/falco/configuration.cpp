@@ -16,6 +16,7 @@ limitations under the License.
 */
 
 #include <algorithm>
+#include <cctype>
 
 #include <list>
 #include <set>
@@ -38,6 +39,10 @@ limitations under the License.
 
 #include <re2/re2.h>
 
+#ifndef _WIN32
+#include <libsinsp/filter/escaping.h>
+#endif
+
 namespace fs = std::filesystem;
 
 // Reference: https://digitalfortress.tech/tips/top-15-commonly-used-regex/
@@ -57,6 +62,52 @@ static re2::RE2 ip_address_re(
         "\\d|1\\d\\d|[1-9]?\\d)){3}))|:))|(:(((:[0-9A-Fa-f]{1,4}){1,7})|((:[0-9A-Fa-f]{1,4}){0,5}:("
         "(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)(\\.(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)){3}))|:)))("
         "%.+)?\\s*$))");
+
+#ifndef _WIN32
+// http_output.url provides the request path, the Host header and, for https, the
+// certificate name when a Unix domain socket is used. Reject values that libcurl
+// would only fail on when the first alert is delivered.
+// Parsed by hand because libcurl is only linked when the HTTP output is built.
+static bool is_http_url_with_host(std::string url) {
+	// Match the quote handling performed by the HTTP output itself.
+	if(url.size() > 1 &&
+	   ((url.front() == '"' && url.back() == '"') || (url.front() == '\'' && url.back() == '\''))) {
+		url = libsinsp::filter::unescape_str(url);
+	}
+
+	const auto scheme_end = url.find("://");
+	if(scheme_end == std::string::npos) {
+		return false;
+	}
+	std::string scheme = url.substr(0, scheme_end);
+	std::transform(scheme.begin(), scheme.end(), scheme.begin(), [](unsigned char c) {
+		return std::tolower(c);
+	});
+	if(scheme != "http" && scheme != "https") {
+		return false;
+	}
+
+	std::string authority = url.substr(scheme_end + 3);
+	authority = authority.substr(0, authority.find_first_of("/?#"));
+	const auto userinfo_end = authority.rfind('@');
+	if(userinfo_end != std::string::npos) {
+		authority = authority.substr(userinfo_end + 1);
+	}
+	if(authority.empty()) {
+		return false;
+	}
+	if(authority.front() == '[') {
+		// IPv6 literal: require a non-empty address inside the brackets.
+		const auto closing = authority.find(']');
+		return closing != std::string::npos && closing > 1;
+	}
+	const auto port_start = authority.rfind(':');
+	if(port_start != std::string::npos) {
+		authority = authority.substr(0, port_start);
+	}
+	return !authority.empty();
+}
+#endif
 
 #define DEFAULT_BUF_SIZE_PRESET 4
 #define DEFAULT_CPUS_FOR_EACH_SYSCALL_BUFFER 2
@@ -411,6 +462,11 @@ void falco_configuration::load_yaml(const std::string &config_name) {
 				throw std::logic_error("Error reading config file (" + config_name +
 				                       "): http_output.unix_socket_path must be shorter than " +
 				                       std::to_string(max_unix_socket_path_len + 1) + " bytes");
+			}
+			if(!is_http_url_with_host(url)) {
+				throw std::logic_error("Error reading config file (" + config_name +
+				                       "): http_output.url must be an http(s) URL with a host "
+				                       "when http_output.unix_socket_path is set");
 			}
 #endif
 		}

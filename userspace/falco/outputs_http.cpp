@@ -24,6 +24,7 @@ limitations under the License.
 
 #ifndef _WIN32
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 // Set a libcurl option, sticky-recording the first real error.
@@ -64,6 +65,12 @@ bool check_unix_socket_path(const std::string &path, std::string &err) {
 	if(!S_ISSOCK(buf.st_mode)) {
 		err = "http_output: unix_socket_path '" + path + "' exists but is not a socket";
 		return false;
+	}
+	if(access(path.c_str(), W_OK) != 0) {
+		falco_logger::log(
+		        falco_logger::level::WARNING,
+		        "http_output: unix socket '" + path + "' is not writable by the Falco process (" +
+		                std::system_category().message(errno) + "), alerts will be dropped");
 	}
 	return true;
 }
@@ -133,8 +140,7 @@ bool falco::outputs::output_http::init(const config &oc,
 			return false;
 		}
 		falco_logger::log(falco_logger::level::INFO,
-		                  "http_output: sending alerts to '" + unquotedUrl +
-		                          "' through unix socket '" + unix_socket_path + "'");
+		                  "http_output: configured unix socket '" + unix_socket_path + "'");
 #endif
 	}
 

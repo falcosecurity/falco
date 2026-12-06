@@ -234,10 +234,11 @@ TEST(Configuration, schema_yaml_helper_validator) {
 
 TEST(Configuration, http_output_unix_socket_path_schema) {
 	falco_configuration config;
+	// Keep the output disabled: this test only checks the schema, and on platforms
+	// without Unix domain socket support a nonempty path is rejected while loading
+	// the configuration.
 	auto result = config.init_from_content(
 	        "http_output:\n"
-	        "  enabled: true\n"
-	        "  url: \"http://localhost/events\"\n"
 	        "  unix_socket_path: /run/falco-consumer/events.sock\n",
 	        {});
 	EXPECT_VALIDATION_STATUS(result, yaml_helper::validation_ok);
