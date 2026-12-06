@@ -39,10 +39,6 @@ limitations under the License.
 
 #include <re2/re2.h>
 
-#ifndef _WIN32
-#include <libsinsp/filter/escaping.h>
-#endif
-
 namespace fs = std::filesystem;
 
 // Reference: https://digitalfortress.tech/tips/top-15-commonly-used-regex/
@@ -69,10 +65,12 @@ static re2::RE2 ip_address_re(
 // would only fail on when the first alert is delivered.
 // Parsed by hand because libcurl is only linked when the HTTP output is built.
 static bool is_http_url_with_host(std::string url) {
-	// Match the quote handling performed by the HTTP output itself.
+	// Match the quote handling performed by the HTTP output itself. Only the surrounding
+	// quotes are removed here: checking the scheme and the host does not require
+	// interpreting escape sequences, which the HTTP output still does at runtime.
 	if(url.size() > 1 &&
 	   ((url.front() == '"' && url.back() == '"') || (url.front() == '\'' && url.back() == '\''))) {
-		url = libsinsp::filter::unescape_str(url);
+		url = url.substr(1, url.size() - 2);
 	}
 
 	const auto scheme_end = url.find("://");
