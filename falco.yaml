@@ -870,8 +870,9 @@ http_output:
   # (108 bytes on Linux), otherwise Falco fails to start; this option is not supported on
   # Windows. Falco must be able to connect to the socket: it must be writable by the Falco
   # process and its parent directories must be traversable. If the socket does not exist when
-  # Falco starts, a warning is logged and every alert delivery is retried until it appears.
-  # Falco never falls back to TCP when this option is set. Leave empty to use TCP.
+  # Falco starts, a warning is logged. Alerts sent while the socket is missing are dropped.
+  # Each subsequent alert attempts delivery again. Falco never falls back to TCP when this
+  # option is set. Leave empty to use TCP.
   unix_socket_path: ""
   # -- User agent string to be used in the HTTP request.
   user_agent: "falcosecurity/falco"
