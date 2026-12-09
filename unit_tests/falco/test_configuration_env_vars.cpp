@@ -225,3 +225,58 @@ TEST(Configuration, configuration_environment_variables) {
 	SET_ENV_VAR(int_env_var_name.c_str(), "");
 	SET_ENV_VAR(empty_env_var_name.c_str(), "");
 }
+
+TEST(Configuration, configuration_environment_variables_recursion) {
+	const auto load = [](const std::string& value) {
+		yaml_helper conf;
+		conf.load_from_string("value: \"" + value + "\"\n");
+		return conf.get_scalar<std::string>("value", "");
+	};
+	const auto max = yaml_helper::max_env_var_substitutions;
+
+	/* A self-referencing env var must be rejected instead of being expanded forever */
+	SET_ENV_VAR("ENV_VAR_SELF", "${ENV_VAR_SELF}");
+	EXPECT_THROW(load("${ENV_VAR_SELF}"), std::runtime_error);
+
+	/* A self-reference that grows the value at each step */
+	SET_ENV_VAR("ENV_VAR_GROW", "x${ENV_VAR_GROW}");
+	EXPECT_THROW(load("${ENV_VAR_GROW}"), std::runtime_error);
+
+	/* A cycle between two env vars */
+	SET_ENV_VAR("ENV_VAR_CYCLE_A", "${ENV_VAR_CYCLE_B}");
+	SET_ENV_VAR("ENV_VAR_CYCLE_B", "${ENV_VAR_CYCLE_A}");
+	EXPECT_THROW(load("${ENV_VAR_CYCLE_A}"), std::runtime_error);
+
+	/* Up to the limit, substitutions are still performed, nested or not */
+	SET_ENV_VAR("ENV_VAR_LEAF", "v");
+	SET_ENV_VAR("ENV_VAR_NESTED", "${ENV_VAR_LEAF}");
+	EXPECT_EQ(load("${ENV_VAR_NESTED}"), "v");
+	std::string refs;
+	for(size_t i = 0; i < max; i++) {
+		refs += "${ENV_VAR_LEAF}";
+	}
+	EXPECT_EQ(load(refs), std::string(max, 'v'));
+	EXPECT_THROW(load(refs + "${ENV_VAR_LEAF}"), std::runtime_error);
+
+	/* The error reports the unexpanded value, never the expanded one that may hold secrets */
+	SET_ENV_VAR("ENV_VAR_SECRET", "s3cr3t${ENV_VAR_SECRET}");
+	try {
+		load("token=${ENV_VAR_SECRET}");
+		FAIL() << "expected a recursion error";
+	} catch(const std::runtime_error& e) {
+		const std::string msg = e.what();
+		EXPECT_NE(msg.find("token=${ENV_VAR_SECRET}"), std::string::npos) << msg;
+		EXPECT_EQ(msg.find("s3cr3t"), std::string::npos) << msg;
+	}
+
+	/* Clear the set environment variables after testing */
+	for(const char* name : {"ENV_VAR_SELF",
+	                        "ENV_VAR_GROW",
+	                        "ENV_VAR_CYCLE_A",
+	                        "ENV_VAR_CYCLE_B",
+	                        "ENV_VAR_LEAF",
+	                        "ENV_VAR_NESTED",
+	                        "ENV_VAR_SECRET"}) {
+		SET_ENV_VAR(name, "");
+	}
+}
