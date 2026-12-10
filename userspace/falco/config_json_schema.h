@@ -450,11 +450,85 @@ const char config_schema_string[] = LONG_STRING_CONST(
                 "client_key": {
                     "type": "string"
                 },
+                "client_key_password": {
+                    "type": "string"
+                },
                 "echo": {
                     "type": "boolean"
                 },
+                "compression": {
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "gzip"
+                    ]
+                },
                 "compress_uploads": {
+                    "type": "boolean",
+                    "description": "Deprecated, only requests a compressed response; use 'compression: gzip' to compress the request body"
+                },
+                "allow_cleartext_auth": {
                     "type": "boolean"
+                },
+                "auth": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "maxProperties": 1,
+                    "properties": {
+                        "basic": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "username": {
+                                    "type": "string"
+                                },
+                                "password": {
+                                    "type": "string"
+                                }
+                            },
+                            "required": [
+                                "username",
+                                "password"
+                            ]
+                        },
+                        "bearer": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "token": {
+                                    "type": "string"
+                                }
+                            },
+                            "required": [
+                                "token"
+                            ]
+                        },
+                        "api_key": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "header": {
+                                    "type": "string"
+                                },
+                                "value": {
+                                    "type": "string"
+                                }
+                            },
+                            "required": [
+                                "header",
+                                "value"
+                            ]
+                        }
+                    }
+                },
+                "headers": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    }
                 },
                 "keep_alive": {
                     "type": "boolean"

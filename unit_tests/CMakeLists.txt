@@ -52,6 +52,7 @@ add_executable(
 	falco/test_configuration_rule_selection.cpp
 	falco/test_configuration_config_files.cpp
 	falco/test_configuration_env_vars.cpp
+	falco/test_configuration_http_output.cpp
 	falco/test_configuration_output_options.cpp
 	falco/test_configuration_schema.cpp
 	falco/app/actions/test_select_event_sources.cpp
@@ -84,6 +85,14 @@ endif()
 
 if(NOT WIN32 AND NOT EMSCRIPTEN)
 	target_sources(falco_unit_tests PRIVATE falco/test_outputs_program.cpp)
+	if(BUILD_HTTP_OUTPUT)
+		target_sources(falco_unit_tests PRIVATE falco/test_outputs_http.cpp)
+	endif()
+endif()
+
+# Some configuration checks are only done when the http output is built.
+if(BUILD_HTTP_OUTPUT)
+	target_compile_definitions(falco_unit_tests PRIVATE HAS_HTTP_OUTPUT)
 endif()
 
 target_include_directories(
