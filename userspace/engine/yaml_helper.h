@@ -84,6 +84,7 @@ public:
 	inline static const std::string validation_ok = "ok";
 	inline static const std::string validation_failed = "failed";
 	inline static const std::string validation_none = "none";
+	inline static constexpr size_t max_env_var_substitutions = 64;
 
 	enum config_files_strategy {
 		STRATEGY_APPEND,  // append to existing sequence keys, override scalar keys and add new ones
@@ -319,6 +320,8 @@ private:
 	void pre_process_env_vars(YAML::Node& root) {
 		yaml_visitor([](YAML::Node& scalar) {
 			auto value = scalar.as<std::string>();
+			const auto original_value = value;
+			size_t substitutions = 0;
 			auto start_pos = value.find('$');
 			while(start_pos != std::string::npos) {
 				auto substr = value.substr(start_pos);
@@ -331,6 +334,14 @@ private:
 						const char* env_value =
 						        std::getenv(env_str.c_str());  // Get the environment variable value
 						if(env_value) {
+							if(++substitutions > max_env_var_substitutions) {
+								throw std::runtime_error(
+								        "Config error: more than " +
+								        std::to_string(max_env_var_substitutions) +
+								        " environment variable substitutions in value '" +
+								        original_value +
+								        "'; check for a self-referencing or cyclic definition.");
+							}
 							// env variable name + "${}"
 							value.replace(start_pos, env_str.length() + 3, env_value);
 						} else {
