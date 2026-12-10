@@ -92,13 +92,11 @@ bool syscall_evt_drop_mgr::process_event(std::shared_ptr<sinsp> inspector, sinsp
 
 		if(m_simulate_drops) {
 			falco_logger::log(falco_logger::level::INFO, "Simulating syscall event drop");
-			delta.n_drops++;
+			count_simulated_drop(delta);
 		}
 
 		if(delta.n_drops > 0) {
-			double ratio = delta.n_drops;
-			// The `n_evts` always contains the `n_drops`.
-			ratio /= delta.n_evts;
+			double ratio = drop_ratio(delta);
 
 			// When simulating drops the threshold is always zero
 			if(ratio > m_threshold) {
