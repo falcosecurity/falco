@@ -94,7 +94,7 @@ static void select_event_set(falco::app::state& s,
 			if(!(p->caps() & CAP_PARSING)) {
 				continue;
 			}
-			plugin_ev_codes.merge(p->parse_event_codes());
+			plugin_ev_codes = plugin_ev_codes.merge(p->parse_event_codes());
 		}
 	} else {
 		// In live mode, we need to use inspectors from the loaded sources,
@@ -105,7 +105,7 @@ static void select_event_set(falco::app::state& s,
 				if(!(p->caps() & CAP_PARSING)) {
 					continue;
 				}
-				plugin_ev_codes.merge(p->parse_event_codes());
+				plugin_ev_codes = plugin_ev_codes.merge(p->parse_event_codes());
 			}
 		}
 	}
@@ -173,8 +173,9 @@ static void select_event_set(falco::app::state& s,
 		 * beyond the syscalls defined in each Falco rule that are absolutely necessary based on the
 		 * current rules configuration. */
 
-		// returned set already has rules_sc_set merged
-		s.selected_sc_set = libsinsp::events::sinsp_repair_state_sc_set(rules_sc_set);
+		// returned set already has rules_sc_set and plugin_sc_set merged
+		s.selected_sc_set =
+		        libsinsp::events::sinsp_repair_state_sc_set(rules_sc_set.merge(plugin_sc_set));
 	}
 
 	auto user_negative_sc_set_names = libsinsp::events::sc_set_to_event_names(user_negative_sc_set);

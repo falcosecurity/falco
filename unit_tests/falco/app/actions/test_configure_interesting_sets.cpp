@@ -18,6 +18,7 @@ limitations under the License.
 
 #include "../../../test_falco_engine.h"
 
+#include <cstring>
 #include <utility>
 
 #include <falco/app/app.h>
@@ -571,4 +572,115 @@ TEST(ConfigureInterestingSets, ignored_set_expected_size) {
 	// we don't expect to ignore any syscall in the default base set
 	ASSERT_EQ(falco::app::ignored_sc_set().intersect(libsinsp::events::sinsp_state_sc_set()).size(),
 	          0);
+}
+
+namespace {
+// Minimal in-memory plugin with parsing capability for the syscall source
+// that only asks for fchmod events.
+const char* parse_plugin_get_required_api_version() {
+	return PLUGIN_API_VERSION_STR;
+}
+const char* parse_plugin_get_version() {
+	return "0.1.0";
+}
+const char* parse_plugin_get_name() {
+	return "test_syscall_parse";
+}
+const char* parse_plugin_get_description() {
+	return "test plugin with parsing capability";
+}
+const char* parse_plugin_get_contact() {
+	return "test contact";
+}
+const char* parse_plugin_get_parse_event_sources() {
+	return "[\"syscall\"]";
+}
+uint16_t* parse_plugin_get_parse_event_types(uint32_t* num_types, ss_plugin_t* s) {
+	static uint16_t types[] = {PPME_SYSCALL_FCHMOD_E, PPME_SYSCALL_FCHMOD_X};
+	*num_types = sizeof(types) / sizeof(uint16_t);
+	return &types[0];
+}
+ss_plugin_t* parse_plugin_init(const ss_plugin_init_input* in, ss_plugin_rc* rc) {
+	static int state = 0;
+	*rc = SS_PLUGIN_SUCCESS;
+	return reinterpret_cast<ss_plugin_t*>(&state);
+}
+void parse_plugin_destroy(ss_plugin_t* s) {}
+const char* parse_plugin_get_last_error(ss_plugin_t* s) {
+	return "";
+}
+ss_plugin_rc parse_plugin_parse_event(ss_plugin_t* s,
+                                      const ss_plugin_event_input* ev,
+                                      const ss_plugin_event_parse_input* in) {
+	return SS_PLUGIN_SUCCESS;
+}
+
+// Registers the parsing plugin in a new inspector and assigns it to the syscall source.
+void add_parse_plugin(falco::app::state& s) {
+	plugin_api api;
+	memset(&api, 0, sizeof(plugin_api));
+	api.get_required_api_version = parse_plugin_get_required_api_version;
+	api.get_version = parse_plugin_get_version;
+	api.get_name = parse_plugin_get_name;
+	api.get_description = parse_plugin_get_description;
+	api.get_contact = parse_plugin_get_contact;
+	api.get_last_error = parse_plugin_get_last_error;
+	api.init = parse_plugin_init;
+	api.destroy = parse_plugin_destroy;
+	api.get_parse_event_sources = parse_plugin_get_parse_event_sources;
+	api.get_parse_event_types = parse_plugin_get_parse_event_types;
+	api.parse_event = parse_plugin_parse_event;
+
+	auto inspector = std::make_shared<sinsp>();
+	auto plugin = inspector->register_plugin(&api);
+	std::string err;
+	ASSERT_TRUE(plugin->init("", err)) << err;
+
+	falco::app::state::source_info src_info;
+	src_info.inspector = inspector;
+	s.source_infos.insert(src_info, falco_common::syscall_source);
+	s.loaded_sources = {falco_common::syscall_source};
+}
+}  // namespace
+
+TEST_F(test_falco_engine, selection_plugin_parse_event_codes) {
+	load_rules(ruleset_from_filters(s_sample_filters), "dummy_ruleset.yaml");
+
+	falco::app::state s8;
+	s8.engine = m_engine;
+	s8.config->m_base_syscalls_all = false;
+	ASSERT_NO_FATAL_FAILURE(add_parse_plugin(s8));
+
+	// fchmod must only come from the plugin, not from the rules or the base set
+	auto rule_set = s8.engine->sc_codes_for_ruleset(s_sample_source, s_sample_ruleset);
+	ASSERT_FALSE(rule_set.contains(ppm_sc_code::PPM_SC_FCHMOD));
+	ASSERT_FALSE(libsinsp::events::sinsp_state_sc_set().contains(ppm_sc_code::PPM_SC_FCHMOD));
+
+	auto result = falco::app::actions::configure_interesting_sets(s8);
+	ASSERT_TRUE(result.success);
+	ASSERT_EQ(result.errstr, "");
+
+	ASSERT_TRUE(s8.selected_sc_set.contains(ppm_sc_code::PPM_SC_FCHMOD));
+}
+
+TEST_F(test_falco_engine, selection_plugin_parse_event_codes_repair) {
+	load_rules(ruleset_from_filters(s_sample_filters), "dummy_ruleset.yaml");
+
+	falco::app::state s9;
+	s9.engine = m_engine;
+	s9.config->m_base_syscalls_all = false;
+	s9.config->m_base_syscalls_repair = true;
+	ASSERT_NO_FATAL_FAILURE(add_parse_plugin(s9));
+
+	// fchmod must only come from the plugin, not from the rules or the repair set
+	auto rule_set = s9.engine->sc_codes_for_ruleset(s_sample_source, s_sample_ruleset);
+	ASSERT_FALSE(rule_set.contains(ppm_sc_code::PPM_SC_FCHMOD));
+	ASSERT_FALSE(libsinsp::events::sinsp_repair_state_sc_set(rule_set).contains(
+	        ppm_sc_code::PPM_SC_FCHMOD));
+
+	auto result = falco::app::actions::configure_interesting_sets(s9);
+	ASSERT_TRUE(result.success);
+	ASSERT_EQ(result.errstr, "");
+
+	ASSERT_TRUE(s9.selected_sc_set.contains(ppm_sc_code::PPM_SC_FCHMOD));
 }
