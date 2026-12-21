@@ -437,6 +437,10 @@ private:
 				}
 				if(c == '[') {
 					auto close_param_idx = key.find(']', i);
+					if(close_param_idx == std::string::npos) {
+						throw std::runtime_error("Parsing error: missing ']' for '[' at pos " +
+						                         std::to_string(i));
+					}
 					std::string idx_str = key.substr(i + 1, close_param_idx - i - 1);
 					int nodeIdx;
 
