@@ -200,6 +200,23 @@ TEST(Configuration, escaped_keys_errors) {
 	EXPECT_ANY_THROW(conf.get_scalar<std::string>("annotations\\x", "none"));
 }
 
+TEST(Configuration, unclosed_bracket_errors) {
+	yaml_helper conf;
+	conf.load_from_string(sample_yaml);
+
+	/* Index without a closing bracket */
+	EXPECT_ANY_THROW(conf.get_scalar<std::string>("base_value_2.sample_list[1", "none"));
+	EXPECT_ANY_THROW(conf.set_scalar<std::string>("base_value_2.sample_list[1", "elem"));
+
+	/* Append without a closing bracket */
+	EXPECT_ANY_THROW(conf.set_scalar<std::string>("base_value_2.sample_list[", "elem"));
+
+	/* The list is unchanged */
+	std::vector<std::string> seq;
+	conf.get_sequence(seq, "base_value_2.sample_list");
+	ASSERT_EQ(seq.size(), 3);
+}
+
 TEST(Configuration, configuration_webserver_ip) {
 	falco_configuration falco_config;
 
