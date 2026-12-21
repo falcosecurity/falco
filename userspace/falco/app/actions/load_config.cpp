@@ -26,7 +26,7 @@ static falco::app::run_result apply_deprecated_options(const falco::app::state& 
 	return run_result::ok();
 }
 
-falco::app::run_result falco::app::actions::load_config(const falco::app::state& s) {
+falco::app::run_result falco::app::actions::load_config(falco::app::state& s) {
 	// List of loaded conf files, ie: s.options.conf_filename
 	// plus all the `config_files` expanded list of configs.
 	config_loaded_res res;
@@ -41,6 +41,7 @@ falco::app::run_result falco::app::actions::load_config(const falco::app::state&
 			res = s.config->init_from_content("", s.options.cmdline_config_options);
 		}
 	} catch(std::exception& e) {
+		s.set_config_inputs(s.config->failed_config_files());
 		return run_result::fatal(e.what());
 	}
 

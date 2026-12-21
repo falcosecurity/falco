@@ -55,6 +55,7 @@ static bool populate_filterchecks(const std::shared_ptr<sinsp>& inspector,
                                   filter_check_list& filterchecks,
                                   std::unordered_set<std::string>& used_plugins,
                                   std::map<std::string, std::string> static_fields,
+                                  std::string& failed_plugin,
                                   std::string& err) {
 	// Add static filterchecks loaded from config
 	if(!static_fields.empty()) {
@@ -78,6 +79,7 @@ static bool populate_filterchecks(const std::shared_ptr<sinsp>& inspector,
 				std::string fname = info->m_fields[i].m_name;
 				for(const auto& field : plugin->fields()) {
 					if(field.m_name == fname) {
+						failed_plugin = plugin->name();
 						err = "Plugin '" + plugin->name() + "' supports extraction of field '" +
 						      fname + "' that is overlapping for source '" + source + "'";
 						return false;
@@ -96,6 +98,7 @@ static bool populate_filterchecks(const std::shared_ptr<sinsp>& inspector,
 
 falco::app::run_result falco::app::actions::init_inspectors(falco::app::state& s) {
 	std::string err;
+	std::string failed_plugin;
 	std::unordered_set<std::string> used_plugins;
 	const auto& all_plugins = s.offline_inspector->get_plugin_manager()->plugins();
 	const bool is_replaying = s.is_replaying();
@@ -122,6 +125,7 @@ falco::app::run_result falco::app::actions::init_inspectors(falco::app::state& s
 		for(const auto& p : all_plugins) {
 			std::shared_ptr<sinsp_plugin> plugin = nullptr;
 			auto config = s.plugin_configs.at(p->name());
+			s.set_plugin_inputs(config->m_library_path);
 			auto is_input = (p->caps() & CAP_SOURCING) &&
 			                ((p->id() != 0 && src == p->event_source()) ||
 			                 (p->id() == 0 && src == falco_common::syscall_source));
@@ -166,13 +170,17 @@ falco::app::run_result falco::app::actions::init_inspectors(falco::app::state& s
 			used_plugins.insert(plugin->name());
 		}
 
+		s.inputs.clear();
+
 		// populate filtercheck list for this inspector
 		if(!populate_filterchecks(src_info->inspector,
 		                          src,
 		                          *src_info->filterchecks,
 		                          used_plugins,
 		                          s.config->m_static_fields,
+		                          failed_plugin,
 		                          err)) {
+			s.set_plugin_inputs(s.plugin_configs.at(failed_plugin)->m_library_path);
 			return run_result::fatal(err);
 		}
 
@@ -198,6 +206,7 @@ falco::app::run_result falco::app::actions::init_inspectors(falco::app::state& s
 	// check if some plugin remains unused
 	for(const auto& p : all_plugins) {
 		if(used_plugins.find(p->name()) == used_plugins.end()) {
+			s.set_plugin_inputs(s.plugin_configs.at(p->name())->m_library_path);
 			return run_result::fatal(
 			        "Plugin '" + p->name() +
 			        "' is loaded but unused as not compatible with any known event source");

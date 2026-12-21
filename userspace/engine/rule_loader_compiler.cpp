@@ -441,6 +441,7 @@ void rule_loader::compiler::compile_rule_infos(const configuration& cfg,
 
 		// build rule output message
 		rule.output = r.output;
+		std::string extra_output;
 
 		for(auto& extra : cfg.extra_output_format) {
 			if(extra.m_source != "" && r.source != extra.m_source) {
@@ -458,8 +459,9 @@ void rule_loader::compiler::compile_rule_infos(const configuration& cfg,
 				continue;
 			}
 
-			rule.output = rule.output + " " + extra.m_format;
+			extra_output += " " + extra.m_format;
 		}
+		rule.output += extra_output;
 
 		if(rule.output.find(s_container_info_fmt) != std::string::npos) {
 			cfg.res->add_warning(falco::load_result::warning_code::LOAD_DEPRECATED_ITEM,
@@ -502,9 +504,16 @@ void rule_loader::compiler::compile_rule_infos(const configuration& cfg,
 				                     r.output_ctx);
 				continue;
 			}
-			throw rule_load_exception(falco::load_result::error_code::LOAD_ERR_COMPILE_OUTPUT,
-			                          err,
-			                          r.output_ctx);
+			// the rule is not to blame if its own output is valid
+			std::string rule_err;
+			const auto rule_output = replace(r.output, s_container_info_fmt, s_default_extra_fmt);
+			const bool rule_valid =
+			        is_format_valid(*cfg.sources.at(r.source), rule_output, rule_err);
+			throw rule_load_exception(
+			        rule_valid ? falco::load_result::error_code::LOAD_ERR_COMPILE_EXTRA_OUTPUT
+			                   : falco::load_result::error_code::LOAD_ERR_COMPILE_OUTPUT,
+			        rule_valid ? "'" + extra_output.substr(1) + "': " + err : rule_err,
+			        r.output_ctx);
 		}
 
 		// check for deprecated fields in output format
@@ -513,9 +522,10 @@ void rule_loader::compiler::compile_rule_infos(const configuration& cfg,
 		// validate the rule's extra fields if any
 		for(auto const& ef : rule.extra_output_fields) {
 			if(!is_format_valid(*cfg.sources.at(r.source), ef.second.first, err)) {
-				throw rule_load_exception(falco::load_result::error_code::LOAD_ERR_COMPILE_OUTPUT,
-				                          err,
-				                          r.output_ctx);
+				throw rule_load_exception(
+				        falco::load_result::error_code::LOAD_ERR_COMPILE_EXTRA_OUTPUT,
+				        "'" + ef.first + ": " + ef.second.first + "': " + err,
+				        r.output_ctx);
 			}
 			// check for deprecated fields in extra output fields
 			check_deprecated_fields_in_output(ef.second.first, r.output_ctx, *cfg.res);
