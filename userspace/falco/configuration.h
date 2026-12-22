@@ -240,6 +240,11 @@ private:
 	void load_yaml(const std::string& config_name);
 	// Error to throw if the value of a key is not valid.
 	std::logic_error config_error(const std::string& key, const std::string& message) const;
+	// Same, with a message starting with the files setting the key, or with
+	// config_name if there are none.
+	std::logic_error config_file_error(const std::string& config_name,
+	                                   const std::string& key,
+	                                   const std::string& message) const;
 	void load_engine_config(const std::string& config_name);
 	void init_cmdline_options(const std::vector<std::string>& cmdline_options);
 	void load_cmdline_config_files(const std::vector<std::string>& cmdline_options);

@@ -236,6 +236,18 @@ std::logic_error falco_configuration::config_error(const std::string &key,
 	return std::logic_error(message);
 }
 
+std::logic_error falco_configuration::config_file_error(const std::string &config_name,
+                                                        const std::string &key,
+                                                        const std::string &message) const {
+	std::string names;
+	for(const auto &file : config_files_of(key)) {
+		names += (names.empty() ? "" : ", ") + file;
+	}
+	return config_error(key,
+	                    "Error reading config file (" + (names.empty() ? config_name : names) +
+	                            "): " + message);
+}
+
 void falco_configuration::init_logger() {
 	m_log_level = m_config.get_scalar<std::string>("log_level", "info");
 	m_config.process_key("log_level", [&] { falco_logger::set_level(m_log_level); });
@@ -262,9 +274,9 @@ void falco_configuration::load_engine_config(const std::string &config_name) {
 	if(engine_mode_lut.find(driver_mode_str) != engine_mode_lut.end()) {
 		m_engine_mode = engine_mode_lut.at(driver_mode_str);
 	} else {
-		throw config_error("engine.kind",
-		                   "Error reading config file (" + config_name + "): engine.kind '" +
-		                           driver_mode_str + "' is not a valid kind.");
+		throw config_file_error(config_name,
+		                        "engine.kind",
+		                        "engine.kind '" + driver_mode_str + "' is not a valid kind.");
 	}
 
 	switch(m_engine_mode) {
@@ -292,10 +304,10 @@ void falco_configuration::load_engine_config(const std::string &config_name) {
 		m_replay.m_capture_file =
 		        m_config.get_scalar<std::string>("engine.replay.capture_file", "");
 		if(m_replay.m_capture_file.empty()) {
-			throw config_error("engine.replay.capture_file",
-			                   "Error reading config file (" + config_name +
-			                           "): engine.kind is 'replay' but no "
-			                           "engine.replay.capture_file specified.");
+			throw config_file_error(config_name,
+			                        "engine.replay.capture_file",
+			                        "engine.kind is 'replay' but no "
+			                        "engine.replay.capture_file specified.");
 		}
 		break;
 	case engine_kind_t::NODRIVER:
@@ -324,9 +336,9 @@ void falco_configuration::load_yaml(const std::string &config_name) {
 		                  "new 'rules_files' config key (plural form).");
 	}
 	if(num_rules_files_opts == 2) {
-		throw config_error("rules_file",
-		                   "Error reading config file (" + config_name +
-		                           "): both 'rules_files' and 'rules_file' keys set");
+		throw config_file_error(config_name,
+		                        "rules_file",
+		                        "both 'rules_files' and 'rules_file' keys set");
 	}
 
 	m_rules_filenames.clear();
@@ -357,10 +369,9 @@ void falco_configuration::load_yaml(const std::string &config_name) {
 		std::string filename, keep_alive;
 		filename = m_config.get_scalar<std::string>("file_output.filename", "");
 		if(filename == std::string("")) {
-			throw config_error(
-			        "file_output.filename",
-			        "Error reading config file (" + config_name +
-			                "): file output enabled but no filename in configuration block");
+			throw config_file_error(config_name,
+			                        "file_output.filename",
+			                        "file output enabled but no filename in configuration block");
 		}
 		file_output.options["filename"] = filename;
 
@@ -388,10 +399,9 @@ void falco_configuration::load_yaml(const std::string &config_name) {
 		std::string program, keep_alive;
 		program = m_config.get_scalar<std::string>("program_output.program", "");
 		if(program == std::string("")) {
-			throw config_error(
-			        "program_output.program",
-			        "Error reading config file (" + config_name +
-			                "): program output enabled but no program in configuration block");
+			throw config_file_error(config_name,
+			                        "program_output.program",
+			                        "program output enabled but no program in configuration block");
 		}
 		program_output.options["program"] = program;
 
@@ -408,9 +418,9 @@ void falco_configuration::load_yaml(const std::string &config_name) {
 		url = m_config.get_scalar<std::string>("http_output.url", "");
 
 		if(url == std::string("")) {
-			throw config_error("http_output.url",
-			                   "Error reading config file (" + config_name +
-			                           "): http output enabled but no url in configuration block");
+			throw config_file_error(config_name,
+			                        "http_output.url",
+			                        "http output enabled but no url in configuration block");
 		}
 		http_output.options["url"] = url;
 
@@ -505,10 +515,11 @@ void falco_configuration::load_yaml(const std::string &config_name) {
 	m_webserver_config.m_listen_address =
 	        m_config.get_scalar<std::string>("webserver.listen_address", "0.0.0.0");
 	if(!re2::RE2::FullMatch(m_webserver_config.m_listen_address, ip_address_re)) {
-		throw config_error(
-		        "webserver.listen_address",
-		        "Error reading config file (" + config_name + "): webserver listen address \"" +
-		                m_webserver_config.m_listen_address + "\" is not a valid IP address");
+		throw config_file_error(config_name,
+		                        "webserver.listen_address",
+		                        "webserver listen address \"" +
+		                                m_webserver_config.m_listen_address +
+		                                "\" is not a valid IP address");
 	}
 
 	m_webserver_config.m_k8s_healthz_endpoint =
@@ -548,28 +559,29 @@ void falco_configuration::load_yaml(const std::string &config_name) {
 			m_syscall_evt_drop_actions.insert(syscall_evt_drop_action::DISREGARD);
 		} else if(act == "log") {
 			if(m_syscall_evt_drop_actions.count(syscall_evt_drop_action::DISREGARD)) {
-				throw config_error("syscall_event_drops.actions",
-				                   "Error reading config file (" + config_name +
-				                           "): syscall event drop action \"" + act +
-				                           "\" does not make sense with the \"ignore\" action");
+				throw config_file_error(
+				        config_name,
+				        "syscall_event_drops.actions",
+				        "syscall event drop action \"" + act +
+				                "\" does not make sense with the \"ignore\" action");
 			}
 			m_syscall_evt_drop_actions.insert(syscall_evt_drop_action::LOG);
 		} else if(act == "alert") {
 			if(m_syscall_evt_drop_actions.count(syscall_evt_drop_action::DISREGARD)) {
-				throw config_error("syscall_event_drops.actions",
-				                   "Error reading config file (" + config_name +
-				                           "): syscall event drop action \"" + act +
-				                           "\" does not make sense with the \"ignore\" action");
+				throw config_file_error(
+				        config_name,
+				        "syscall_event_drops.actions",
+				        "syscall event drop action \"" + act +
+				                "\" does not make sense with the \"ignore\" action");
 			}
 			m_syscall_evt_drop_actions.insert(syscall_evt_drop_action::ALERT);
 		} else if(act == "exit") {
 			m_syscall_evt_drop_actions.insert(syscall_evt_drop_action::EXIT);
 		} else {
-			throw config_error(
-			        "syscall_event_drops.actions",
-			        "Error reading config file (" + config_name +
-			                "): available actions for syscall event drops are \"ignore\", "
-			                "\"log\", \"alert\", and \"exit\"");
+			throw config_file_error(config_name,
+			                        "syscall_event_drops.actions",
+			                        "available actions for syscall event drops are \"ignore\", "
+			                        "\"log\", \"alert\", and \"exit\"");
 		}
 	}
 
@@ -579,10 +591,10 @@ void falco_configuration::load_yaml(const std::string &config_name) {
 
 	m_syscall_evt_drop_threshold = m_config.get_scalar<double>("syscall_event_drops.threshold", .1);
 	if(m_syscall_evt_drop_threshold < 0 || m_syscall_evt_drop_threshold > 1) {
-		throw config_error(
+		throw config_file_error(
+		        config_name,
 		        "syscall_event_drops.threshold",
-		        "Error reading config file (" + config_name +
-		                "): syscall event drops threshold must be a double in the range [0, 1]");
+		        "syscall event drops threshold must be a double in the range [0, 1]");
 	}
 	m_syscall_evt_drop_rate = m_config.get_scalar<double>("syscall_event_drops.rate", .03333);
 	m_syscall_evt_drop_max_burst = m_config.get_scalar<double>("syscall_event_drops.max_burst", 1);
@@ -592,11 +604,10 @@ void falco_configuration::load_yaml(const std::string &config_name) {
 	m_syscall_evt_timeout_max_consecutives =
 	        m_config.get_scalar<uint32_t>("syscall_event_timeouts.max_consecutives", 1000);
 	if(m_syscall_evt_timeout_max_consecutives == 0) {
-		throw config_error(
-		        "syscall_event_timeouts.max_consecutives",
-		        "Error reading config file(" + config_name +
-		                "): the maximum consecutive timeouts without an event must be an "
-		                "unsigned integer > 0");
+		throw config_file_error(config_name,
+		                        "syscall_event_timeouts.max_consecutives",
+		                        "the maximum consecutive timeouts without an event must be an "
+		                        "unsigned integer > 0");
 	}
 
 	m_falco_libs_thread_table_size =
@@ -672,9 +683,9 @@ void falco_configuration::load_yaml(const std::string &config_name) {
 	if(capture_mode_lut.find(capture_mode_str) != capture_mode_lut.end()) {
 		m_capture_mode = capture_mode_lut.at(capture_mode_str);
 	} else {
-		throw config_error("capture.mode",
-		                   "Error reading config file (" + config_name + "): capture.mode '" +
-		                           capture_mode_str + "' is not a valid mode.");
+		throw config_file_error(config_name,
+		                        "capture.mode",
+		                        "capture.mode '" + capture_mode_str + "' is not a valid mode.");
 	}
 
 	// Convert to nanoseconds
@@ -724,9 +735,9 @@ void falco_configuration::load_yaml(const std::string &config_name) {
 		}
 	} catch(std::exception &e) {
 		// Might be thrown due to not being able to open files
-		throw config_error("plugins",
-		                   "Error reading config file(" + config_name +
-		                           "): could not load plugins config: " + e.what());
+		throw config_file_error(config_name,
+		                        "plugins",
+		                        std::string("could not load plugins config: ") + e.what());
 	}
 
 	// If load_plugins was specified, only save plugins matching those in values

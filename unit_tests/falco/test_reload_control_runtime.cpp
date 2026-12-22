@@ -462,8 +462,15 @@ TEST_F(ReloadControlRuntimeTest, rejections_report_the_cause) {
 	expect("buf_size_preset", "config", {included});
 	include("reload_control: {enabled: true, socket: /missing/control.sock}\n");
 	expect("reload_control", "config", {included});
+	include("engine: {kind: bogus}\n");
+	expect("Error reading config file (" + included + "): engine.kind", "config", {included});
+	// The output can be missing from either section, but other errors are in metrics.
 	include("metrics: {enabled: true, interval: 1h}\n");
+	expect("no output configured", "config", {included, m_config});
+	include("metrics: {enabled: true, interval: 1h}\nwebserver: {enabled: false}\n");
 	expect("no output configured", "config", {included});
+	include("metrics: {enabled: true, interval: 1ms}\n");
+	expect("Metrics interval", "config", {included});
 
 	// An unmet plugin requirement takes precedence over errors in the same file,
 	// and refers to the file requiring the plugin even if it is not the last.
