@@ -33,6 +33,7 @@ falco::app::run_result falco::app::actions::start_webserver(falco::app::state& s
 	if(state.options.dry_run) {
 #ifdef __linux__
 		if(state.config->m_reload_control_config.m_enabled) {
+			state.set_config_inputs(state.config->config_files_of("reload_control"));
 			falco_reload_control::validate_socket_directory(
 			        state.config->m_reload_control_config.m_socket);
 		}

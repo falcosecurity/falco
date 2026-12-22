@@ -101,6 +101,8 @@ bool falco::app::run(falco::app::state& s, bool& restart, std::string& errstr) {
 
 	falco::app::run_result res = falco::app::run_result::ok();
 	for(const auto& func : run_steps) {
+		// Do not blame the files of a previous step for a failure in this one.
+		s.inputs.clear();
 		res = falco::app::run_result::merge(res, func(s));
 		if(!res.proceed) {
 			break;

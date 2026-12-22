@@ -927,6 +927,7 @@ program_output:
 #   json_output=true`).
 # - GET /reload: reports process identity, reload generations and readiness.
 #   HTTP 200 means the status was read; the JSON fields indicate the reload outcome.
+#   The cause of a rejection is only available on the reload_control Unix socket.
 #
 # GET /reload is exposed whenever this TCP webserver is enabled, independently
 # of reload_control.enabled. POST /reload is available only on the Unix socket
@@ -974,9 +975,20 @@ webserver:
 # POST is available only on the Unix socket.
 # After finishing file writes, POST, then wait for the same instance to report
 # ready=true and applied_generation > max(baseline, rejected_generation).
-# A newer rejection reports invalid input; a disconnect or timeout has an
-# unknown outcome. The listener is recreated during reload, so clients retry
-# observation through outages. A changed instance requires a new request.
+# A newer rejection reports invalid input, described by last_rejection: its
+# generation, the error message, and in files the ones to fix, if any. Each file
+# has a name, its errors, and a type:
+# - rules: a rules file.
+# - config: a configuration file that can not be read or parsed, or that sets the
+#   invalid key. Merged lists can have more than one.
+# - plugin: a plugin library, listed with the configuration files setting plugins.
+# Only the first failure is reported. last_rejection is missing until the first
+# rejection, and is kept after a later successful reload; compare its generation
+# with applied_generation. As the message and files can quote configuration and
+# rules contents, the TCP webserver omits it.
+# A disconnect or timeout has an unknown outcome. The listener is recreated
+# during reload, so clients retry observation through outages. A changed instance
+# requires a new request.
 # Dry-run validation checks the socket directory without locking it or touching
 # sockets. Startup repeats these checks; filesystem changes and bind failures
 # can still prevent startup after a successful validation.

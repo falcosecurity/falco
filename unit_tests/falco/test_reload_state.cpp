@@ -82,7 +82,7 @@ TEST(ReloadState, rejecting_validation_preserves_the_applied_runtime) {
 	EXPECT_EQ(state.covered(), 0);
 	ASSERT_EQ(attempt.requests, 2);
 
-	state.rejected(attempt);
+	state.rejected(attempt, {});
 	EXPECT_TRUE(state.get().ready);
 	EXPECT_EQ(state.get().applied_generation, applied);
 	EXPECT_EQ(state.get().rejected_generation, attempt.generation);
@@ -91,12 +91,33 @@ TEST(ReloadState, rejecting_validation_preserves_the_applied_runtime) {
 	EXPECT_EQ(state.covered(), state.requested());
 }
 
+TEST(ReloadState, last_rejection_is_kept_until_a_newer_one) {
+	falco::app::reload_state state;
+	const auto older = state.begin_check();
+	const auto newer = state.begin_check();
+	state.rejected(newer, {"invalid rule", nlohmann::json::array({"a.yaml"})});
+	state.rejected(older, {"stale", nlohmann::json::array({"b.yaml"})});
+	EXPECT_EQ(state.get().last_rejection.message, "invalid rule");
+	EXPECT_EQ(state.get().last_rejection.files, nlohmann::json::array({"a.yaml"}));
+
+	// A successful run does not erase it: clients compare generations.
+	state.begin_run();
+	state.expect_sources(1);
+	state.source_started();
+	EXPECT_GT(state.get().applied_generation, state.get().rejected_generation);
+	EXPECT_EQ(state.get().last_rejection.message, "invalid rule");
+
+	state.rejected(state.begin_check(), {"bad config", nlohmann::json::array()});
+	EXPECT_EQ(state.get().last_rejection.message, "bad config");
+	EXPECT_TRUE(state.get().last_rejection.files.empty());
+}
+
 TEST(ReloadState, request_arriving_during_rejected_validation_remains_pending) {
 	falco::app::reload_state state;
 	state.request();
 	const auto attempt = state.begin_check();
 	state.request();
-	state.rejected(attempt);
+	state.rejected(attempt, {});
 
 	EXPECT_EQ(state.covered(), attempt.requests);
 	EXPECT_GT(state.requested(), state.covered());
@@ -107,7 +128,7 @@ TEST(ReloadState, request_arriving_during_rejected_validation_remains_pending) {
 	const auto retry = state.begin_check();
 	EXPECT_GT(retry.generation, attempt.generation);
 	EXPECT_EQ(retry.requests, state.requested());
-	state.rejected(retry);
+	state.rejected(retry, {});
 	EXPECT_EQ(state.covered(), state.requested());
 	EXPECT_EQ(state.get().rejected_generation, retry.generation);
 }
@@ -189,14 +210,14 @@ TEST(ReloadState, rejecting_a_check_started_before_baseline_does_not_reject_a_la
 	const auto attempt = state.begin_check();
 	const auto baseline = state.get().started_generation;
 	state.request();
-	state.rejected(attempt);
+	state.rejected(attempt, {});
 
 	EXPECT_EQ(state.get().rejected_generation, baseline);
 	EXPECT_FALSE(state.get().rejected_generation > baseline);
 	EXPECT_GT(state.requested(), state.covered());
 
 	const auto retry = state.begin_check();
-	state.rejected(retry);
+	state.rejected(retry, {});
 	EXPECT_GT(state.get().rejected_generation, baseline);
 	EXPECT_EQ(state.covered(), state.requested());
 }
@@ -231,7 +252,7 @@ TEST(ReloadState, observations_do_not_consume_requests_or_advance_generations) {
 	state.source_started();
 	state.request();
 	const auto rejected = state.begin_check();
-	state.rejected(rejected);
+	state.rejected(rejected, {});
 	state.request();
 	const auto before = state.get();
 	const auto requested = state.requested();

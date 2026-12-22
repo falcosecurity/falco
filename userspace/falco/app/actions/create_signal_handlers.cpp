@@ -182,7 +182,24 @@ falco::app::run_result falco::app::actions::create_signal_handlers(falco::app::s
 		        }
 
 		        if(!success) {
-			        g_reload_state.rejected(attempt);
+			        // The dry-run has applied the rejected settings to the global loggers.
+			        s.config->init_logger();
+			        falco_logger::set_time_format_iso_8601(s.config->m_time_format_iso_8601);
+			        auto errors = tmp_state.input_errors;
+			        if(errors.empty()) {
+				        errors = nlohmann::json::array({{{"message", err}}});
+			        }
+			        auto files = nlohmann::json::array();
+			        std::string causes;
+			        for(const auto& input : tmp_state.inputs) {
+				        causes += (causes.empty() ? ", caused by " : ", ") + input.type + " " +
+				                  input.name;
+				        files.push_back(
+				                {{"type", input.type}, {"name", input.name}, {"errors", errors}});
+			        }
+			        falco_logger::log(falco_logger::level::ERR,
+			                          "Reload rejected" + causes + ": " + err);
+			        g_reload_state.rejected(attempt, {err, std::move(files)});
 		        }
 		        if(!success && s.outputs != nullptr) {
 			        std::string rule = "Falco internal: hot restart failure";

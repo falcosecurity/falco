@@ -127,3 +127,44 @@ TEST_F(test_falco_engine, extra_fields_all) {
 
 	EXPECT_EQ(get_compiled_rule_formatted_fields("legit_rule"), extra_formatted_fields);
 }
+
+TEST_F(test_falco_engine, extra_output_errors_are_distinguished_from_rule_errors) {
+	const auto load = [this](const std::string& output) {
+		return load_rules(
+		        "- rule: a_rule\n"
+		        "  desc: rule description\n"
+		        "  condition: evt.type=open\n"
+		        "  output: \"" +
+		                output +
+		                "\"\n"
+		                "  priority: INFO\n",
+		        "rules.yaml");
+	};
+	const auto failed_with = [this](const std::string& code) {
+		return m_load_result_string.find(code + " ") != std::string::npos;
+	};
+
+	// Extra outputs not matching any rule are not validated.
+	m_engine->add_extra_output_format("%missing.field", "", {}, "another_rule");
+	m_engine->add_extra_output_formatted_field("key", "%missing.field", "", {}, "another_rule");
+	EXPECT_TRUE(load("user=%user.name")) << m_load_result_string;
+
+	m_engine->add_extra_output_formatted_field("key", "%missing.field", "", {}, "a_rule");
+	EXPECT_FALSE(load("user=%user.name"));
+	EXPECT_TRUE(failed_with("LOAD_ERR_COMPILE_EXTRA_OUTPUT")) << m_load_result_string;
+
+	m_engine->add_extra_output_format("%missing.field", "", {}, "a_rule");
+	for(const auto* output : {"user=%user.name", "user=%user.name %container.info"}) {
+		EXPECT_FALSE(load(output));
+		EXPECT_TRUE(failed_with("LOAD_ERR_COMPILE_EXTRA_OUTPUT")) << m_load_result_string;
+	}
+
+	// The JSON result has the long description of the error.
+	const auto error = m_load_result_json.at("errors").at(0);
+	EXPECT_EQ(error.at("codedesc").get<std::string>().rfind("This occurs when the output", 0), 0)
+	        << error;
+
+	// The rule has to be fixed in any case.
+	EXPECT_FALSE(load("%also.missing"));
+	EXPECT_TRUE(failed_with("LOAD_ERR_COMPILE_OUTPUT")) << m_load_result_string;
+}

@@ -246,8 +246,15 @@ void falco_reload_control::start(const std::string& socket_path) {
 			                       {"applied_generation", status.applied_generation},
 			                       {"rejected_generation", status.rejected_generation},
 			                       {"ready", status.ready}};
+			if(status.rejected_generation != 0) {
+				body["last_rejection"] = {{"generation", status.rejected_generation},
+				                          {"message", status.last_rejection.message},
+				                          {"files", status.last_rejection.files}};
+			}
 			res.set_header("Cache-Control", "no-store");
-			res.set_content(body.dump(), "application/json");
+			// Paths and errors may not be valid UTF-8.
+			res.set_content(body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace),
+			                "application/json");
 		});
 		m_server->Post("/reload", [](const httplib::Request& req, httplib::Response& res) {
 			res.set_header("Cache-Control", "no-store");
