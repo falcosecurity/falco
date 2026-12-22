@@ -942,6 +942,53 @@ TEST(Configuration, failures_are_traced_to_the_files_causing_them) {
 	}
 }
 
+TEST(Configuration, errors_name_the_files_setting_the_key) {
+	const auto expect_error = [](const std::string& bad,
+	                             const std::vector<std::string>& options,
+	                             const std::string& expected) {
+		SCOPED_TRACE(bad);
+		std::ofstream("main.yaml") << "config_files: [bad.yaml, last.yaml]\n"
+		                              "plugins: [{name: valid, library_path: valid.so}]\n";
+		std::ofstream("bad.yaml") << bad;
+		std::ofstream("last.yaml") << "json_output: true\n";
+		falco_configuration falco_config;
+		try {
+			falco_config.init_from_file("main.yaml", options);
+			ADD_FAILURE() << "the configuration has been accepted";
+		} catch(const std::exception& e) {
+			EXPECT_EQ(std::string(e.what()).rfind(expected, 0), 0) << e.what();
+		}
+	};
+
+	for(const auto* bad : {
+	            "engine: {kind: bogus}\n",
+	            "engine: {kind: replay}\n",
+	            "rules_files: [a.yaml]\nrules_file: [b.yaml]\n",
+	            "file_output: {enabled: true}\n",
+	            "program_output: {enabled: true}\n",
+	            "http_output: {enabled: true}\n",
+	            "webserver: {listen_address: bogus}\n",
+	            "syscall_event_drops: {actions: [bogus]}\n",
+	            "syscall_event_drops: {actions: [ignore, log]}\n",
+	            "syscall_event_drops: {actions: [ignore, alert]}\n",
+	            "syscall_event_drops: {threshold: 2}\n",
+	            "syscall_event_timeouts: {max_consecutives: 0}\n",
+	            "capture: {mode: bogus}\n",
+	    }) {
+		expect_error(bad, {}, "Error reading config file (bad.yaml): ");
+	}
+	// Merged lists can come from more than one file.
+	expect_error("plugins: [{name: incomplete}]\n",
+	             {},
+	             "Error reading config file (main.yaml, bad.yaml): ");
+	// Without a file setting the key, refer to the main one.
+	expect_error("", {"engine.kind=bogus"}, "Error reading config file (main.yaml): ");
+
+	for(const auto* file : {"main.yaml", "bad.yaml", "last.yaml"}) {
+		std::filesystem::remove(file);
+	}
+}
+
 TEST(Configuration, logging_settings_can_be_applied_again) {
 	falco_configuration in_use, rejected;
 	in_use.init_from_content(
