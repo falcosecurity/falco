@@ -32,6 +32,7 @@ falco::app::run_result falco::app::actions::configure_syscall_buffer_size(falco:
 		// Chosen driver kind does not support this option.
 		return run_result::ok();
 	}
+	s.set_config_inputs(s.config->config_files_of("engine"));
 	if(index < MIN_INDEX || index > MAX_INDEX) {
 		return run_result::fatal("The 'buf_size_preset' value must be between '" +
 		                         std::to_string(MIN_INDEX) + "' and '" + std::to_string(MAX_INDEX) +

@@ -71,6 +71,24 @@ if(CMAKE_SYSTEM_NAME MATCHES "Linux")
 		)
 		add_dependencies(falco_unit_tests falco)
 	endif()
+	# Loading plugins is not supported by musl optimized builds.
+	if(NOT MINIMAL_BUILD AND NOT MUSL_OPTIMIZED_BUILD)
+		add_library(test_plugin MODULE falco/test_plugin.cpp)
+		add_library(test_plugin_overlapping MODULE falco/test_plugin.cpp)
+		add_library(test_plugin_unused MODULE falco/test_plugin.cpp)
+		target_compile_definitions(test_plugin_overlapping PRIVATE TEST_PLUGIN_OVERLAPPING)
+		target_compile_definitions(test_plugin_unused PRIVATE TEST_PLUGIN_UNUSED)
+		foreach(plugin test_plugin test_plugin_overlapping test_plugin_unused)
+			target_include_directories(${plugin} PRIVATE ${LIBS_DIR}/userspace)
+			add_dependencies(falco_unit_tests ${plugin})
+		endforeach()
+		target_compile_definitions(
+			falco_unit_tests
+			PRIVATE TEST_PLUGIN="$<TARGET_FILE:test_plugin>"
+					TEST_PLUGIN_OVERLAPPING="$<TARGET_FILE:test_plugin_overlapping>"
+					TEST_PLUGIN_UNUSED="$<TARGET_FILE:test_plugin_unused>"
+		)
+	endif()
 	target_sources(
 		falco_unit_tests
 		PRIVATE falco/test_atomic_signal_handler.cpp
@@ -79,7 +97,10 @@ if(CMAKE_SYSTEM_NAME MATCHES "Linux")
 				falco/test_outputs_file.cpp
 				falco/app/actions/test_configure_interesting_sets.cpp
 				falco/app/actions/test_configure_syscall_buffer_num.cpp
+				falco/app/actions/test_configure_syscall_buffer_size.cpp
 	)
+	# Let the tests change the page size.
+	target_link_options(falco_unit_tests PRIVATE "LINKER:--wrap=getpagesize")
 endif()
 
 if(NOT WIN32 AND NOT EMSCRIPTEN)

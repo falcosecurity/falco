@@ -23,7 +23,12 @@ static const std::string error_codes[] = {"LOAD_ERR_FILE_READ",
                                           "LOAD_ERR_COMPILE_CONDITION",
                                           "LOAD_ERR_COMPILE_OUTPUT",
                                           "LOAD_ERR_VALIDATE",
-                                          "LOAD_ERR_EXTENSION"};
+                                          "LOAD_ERR_EXTENSION",
+                                          "LOAD_ERR_COMPILE_EXTRA_OUTPUT"};
+
+// Compile-time check to ensure error_codes array has the correct size
+static_assert(std::size(error_codes) == falco::load_result::LOAD_ERR_COMPILE_EXTRA_OUTPUT + 1,
+              "error_codes array size must match the last error_code enum value + 1");
 
 const std::string& falco::load_result::error_code_str(error_code ec) {
 	return error_codes[ec];
@@ -35,7 +40,12 @@ static const std::string error_strings[] = {"File read error",
                                             "Error compiling condition",
                                             "Error compiling output",
                                             "Error validating rule/macro/list/exception objects",
-                                            "Error in extension item"};
+                                            "Error in extension item",
+                                            "Error compiling extra output"};
+
+// Compile-time check to ensure error_strings array has the correct size
+static_assert(std::size(error_strings) == falco::load_result::LOAD_ERR_COMPILE_EXTRA_OUTPUT + 1,
+              "error_strings array size must match the last error_code enum value + 1");
 
 const std::string& falco::load_result::error_str(error_code ec) {
 	return error_strings[ec];
@@ -54,10 +64,16 @@ static const std::string error_descs[] = {
         "This occurs when a rule/macro/list item is incorrect. Examples include a condition field "
         "referring to an undefined macro, falco engine/plugin version mismatches, items with "
         "append without any existing item, exception fields/comps having different lengths, etc.",
-        "This occurs when there is an error in an extension item"};
+        "This occurs when there is an error in an extension item",
+        "This occurs when the output of a rule is valid, but not the extra output or fields that "
+        "the Falco configuration adds to it."};
+
+// Compile-time check to ensure error_descs array has the correct size
+static_assert(std::size(error_descs) == falco::load_result::LOAD_ERR_COMPILE_EXTRA_OUTPUT + 1,
+              "error_descs array size must match the last error_code enum value + 1");
 
 const std::string& falco::load_result::error_desc(error_code ec) {
-	return error_strings[ec];
+	return error_descs[ec];
 }
 
 static const std::string warning_codes[] = {"LOAD_UNKNOWN_SOURCE",

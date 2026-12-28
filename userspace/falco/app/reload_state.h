@@ -23,18 +23,32 @@ limitations under the License.
 #include <mutex>
 #include <string>
 
+#include <nlohmann/json.hpp>
+
 namespace falco::app {
 
 // Process-owned reload requests and observations. Unlike app::state, this object
 // survives hot restarts. Signal delivery, validation and application are distinct.
 class reload_state {
 public:
+	// Why a validation was rejected. It may expose paths and contents of the
+	// configuration and rules files, so only show it to authorized clients.
+	struct rejection {
+		std::string message;
+		// User-provided files that caused the rejection. Each has a type, a
+		// name and its errors: at least a message and, for invalid rules,
+		// what is reported by --validate.
+		nlohmann::json files = nlohmann::json::array();
+	};
+
 	struct snapshot {
 		std::string instance_id;
 		uint64_t started_generation = 0;
 		uint64_t applied_generation = 0;
 		uint64_t rejected_generation = 0;
 		bool ready = false;
+		// Refers to rejected_generation, meaningless if that is zero.
+		rejection last_rejection;
 	};
 
 	struct check {
@@ -53,7 +67,7 @@ public:
 	// must not change the live runtime; supervised validation uses begin_check().
 	void begin_run();
 	check begin_check();
-	void rejected(const check& attempt);
+	void rejected(const check& attempt, rejection reason);
 	void expect_sources(size_t count);
 	void source_started();
 	void stop();

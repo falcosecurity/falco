@@ -31,6 +31,7 @@ limitations under the License.
 #endif
 
 #include <libsinsp/sinsp.h>
+#include <nlohmann/json.hpp>
 
 #include <string>
 #include <memory>
@@ -90,6 +91,29 @@ struct state {
 	std::string cmdline;
 	falco::app::options options;
 	std::atomic<bool> restart = false;
+
+	// What is being processed, used to report why a reload has been rejected:
+	// the user-provided files involved and the structured errors found in them,
+	// if any. Files are cleared before each run step.
+	struct input_file {
+		std::string type;  // "config", "rules" or "plugin"
+		std::string name;
+	};
+	std::vector<input_file> inputs;
+	nlohmann::json input_errors;
+
+	void set_config_inputs(const std::vector<std::string>& files) {
+		inputs.clear();
+		for(const auto& file : files) {
+			inputs.push_back({"config", file});
+		}
+	}
+
+	// Either the library or its configuration may have to be fixed.
+	void set_plugin_inputs(const std::string& library_path) {
+		set_config_inputs(config->config_files_of("plugins"));
+		inputs.insert(inputs.begin(), {"plugin", library_path});
+	}
 
 	std::shared_ptr<falco_configuration> config;
 	std::shared_ptr<falco_outputs> outputs;

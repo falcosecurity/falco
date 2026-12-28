@@ -25,9 +25,11 @@ limitations under the License.
 #include <unistd.h>
 #endif
 #include <yaml-cpp/yaml.h>
+#include <algorithm>
 #include <string>
 #include <vector>
 #include <list>
+#include <map>
 #include <set>
 #include <iostream>
 #include <fstream>
@@ -141,6 +143,8 @@ public:
 	void load_from_string(const std::string& input,
 	                      const nlohmann::json& schema = {},
 	                      std::vector<std::string>* schema_warnings = nullptr) {
+		m_key_files.clear();
+		m_failed_files.clear();
 		m_root = YAML::Load(input);
 		pre_process_env_vars(m_root);
 
@@ -160,14 +164,34 @@ public:
 	void load_from_file(const std::string& path,
 	                    const nlohmann::json& schema = {},
 	                    std::vector<std::string>* schema_warnings = nullptr) {
+		m_key_files.clear();
+		m_failed_files = {path};
 		m_root = load_from_file_int(path, schema, schema_warnings);
+		// Reading any key would fail later, without a file to refer to.
+		if(m_root.IsScalar()) {
+			throw std::runtime_error("expected a map of keys, found a single value");
+		}
+		if(m_root.IsMap()) {
+			for(const auto& n : m_root) {
+				m_key_files[n.first.Scalar()] = {path};
+			}
+		}
+		m_failed_files.clear();
 	}
 
 	void include_config_file(const std::string& include_file_path,
 	                         enum config_files_strategy strategy = STRATEGY_APPEND,
 	                         const nlohmann::json& schema = {},
 	                         std::vector<std::string>* schema_warnings = nullptr) {
-		auto loaded_nodes = load_from_file_int(include_file_path, schema, schema_warnings);
+		m_failed_files = {include_file_path};
+		YAML::Node loaded_nodes;
+		try {
+			loaded_nodes = load_from_file_int(include_file_path, schema, schema_warnings);
+		} catch(const std::exception& e) {
+			// Parser errors carry a position but not the file they refer to.
+			throw std::runtime_error("Cannot read config file (" + include_file_path +
+			                         "): " + e.what());
+		}
 		for(auto n : loaded_nodes) {
 			/*
 			 * To avoid recursion hell,
@@ -183,6 +207,16 @@ public:
 			switch(strategy) {
 			case STRATEGY_APPEND:
 				if(n.second.IsSequence()) {
+					if(n.second.size() > 0) {
+						auto& files = m_key_files[key];
+						if(m_root[key].size() == 0) {
+							files.clear();
+						}
+						if(std::find(files.begin(), files.end(), include_file_path) ==
+						   files.end()) {
+							files.push_back(include_file_path);
+						}
+					}
 					for(const auto& item : n.second) {
 						m_root[key].push_back(item);
 					}
@@ -191,32 +225,73 @@ public:
 				// fallthrough
 			case STRATEGY_OVERRIDE:
 				m_root[key] = n.second;
+				m_key_files[key] = {include_file_path};
 				break;
 			case STRATEGY_ADDONLY:
 				if(!m_root[key].IsDefined()) {
 					m_root[key] = n.second;
+					m_key_files[key] = {include_file_path};
 				}
 				break;
 			}
 		}
+		m_failed_files.clear();
 	}
 
 	/**
 	 * Clears the internal loaded document.
 	 */
-	void clear() { m_root = YAML::Node(); }
+	void clear() {
+		m_root = YAML::Node();
+		m_key_files.clear();
+		m_failed_files.clear();
+	}
+
+	/**
+	 * Files that provide the current value of the top-level key containing the
+	 * given one: many if a sequence has been appended to, none if the key is
+	 * not set by any file.
+	 */
+	std::vector<std::string> files_of(const std::string& key) const {
+		const auto it = m_key_files.find(top_level_key(key));
+		return it != m_key_files.end() ? it->second : std::vector<std::string>{};
+	}
+
+	/**
+	 * Files that caused the last failure, if any: the one that could not be
+	 * loaded, or the ones setting the key passed to set_failed_key().
+	 */
+	const std::vector<std::string>& failed_files() const { return m_failed_files; }
+
+	void set_failed_key(const std::string& key) const { m_failed_files = files_of(key); }
+
+	/**
+	 * Return the result of f, which processes the given key. If it throws, the
+	 * failure is attributed to the files setting that key.
+	 */
+	template<typename F>
+	auto process_key(const std::string& key, F&& f) const -> decltype(f()) {
+		try {
+			return f();
+		} catch(...) {
+			set_failed_key(key);
+			throw;
+		}
+	}
 
 	/**
 	 * Get a scalar value from the node identified by key.
 	 */
 	template<typename T>
 	const T get_scalar(const std::string& key, const T& default_value) const {
-		YAML::Node node;
-		get_node(node, key);
-		if(node.IsDefined()) {
-			return node.as<T>(default_value);
-		}
-		return default_value;
+		return process_key(key, [&]() -> T {
+			YAML::Node node;
+			get_node(node, key);
+			if(node.IsDefined()) {
+				return node.as<T>(default_value);
+			}
+			return default_value;
+		});
 	}
 
 	/**
@@ -224,18 +299,24 @@ public:
 	 */
 	template<typename T>
 	void set_scalar(const std::string& key, const T& value) {
-		YAML::Node node;
-		get_node(node, key, true);
-		node = value;
+		process_key(key, [&] {
+			YAML::Node node;
+			get_node(node, key, true);
+			node = value;
+		});
+		forget_files_of_overridden(key);
 	}
 
 	/**
 	 * Set the node identified by key to an object value
 	 */
 	void set_object(const std::string& key, const YAML::Node& value) {
-		YAML::Node node;
-		get_node(node, key, true);
-		node = value;
+		process_key(key, [&] {
+			YAML::Node node;
+			get_node(node, key, true);
+			node = value;
+		});
+		forget_files_of_overridden(key);
 	}
 
 	/**
@@ -243,9 +324,11 @@ public:
 	 */
 	template<typename T>
 	void get_sequence(T& ret, const std::string& key) const {
-		YAML::Node node;
-		get_node(node, key);
-		return get_sequence_from_node<T>(ret, node);
+		process_key(key, [&] {
+			YAML::Node node;
+			get_node(node, key);
+			get_sequence_from_node<T>(ret, node);
+		});
 	}
 
 	/**
@@ -265,6 +348,19 @@ public:
 
 private:
 	YAML::Node m_root;
+	std::map<std::string, std::vector<std::string>> m_key_files;
+	mutable std::vector<std::string> m_failed_files;
+
+	static std::string top_level_key(const std::string& key) {
+		return key.substr(0, key.find_first_of(".["));
+	}
+
+	// Overriding only a part of a top-level key leaves the rest to its files.
+	void forget_files_of_overridden(const std::string& key) {
+		if(top_level_key(key) == key) {
+			m_key_files.erase(key);
+		}
+	}
 
 	YAML::Node load_from_file_int(const std::string& path,
 	                              const nlohmann::json& schema,

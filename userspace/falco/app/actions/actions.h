@@ -34,7 +34,7 @@ falco::app::run_result init_inspectors(falco::app::state& s);
 falco::app::run_result init_outputs(falco::app::state& s);
 falco::app::run_result list_fields(falco::app::state& s);
 falco::app::run_result list_plugins(const falco::app::state& s);
-falco::app::run_result load_config(const falco::app::state& s);
+falco::app::run_result load_config(falco::app::state& s);
 falco::app::run_result load_plugins(falco::app::state& s);
 falco::app::run_result load_rules_files(falco::app::state& s);
 falco::app::run_result print_config_schema(falco::app::state& s);

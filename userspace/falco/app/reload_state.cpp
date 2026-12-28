@@ -21,6 +21,7 @@ limitations under the License.
 #include <iomanip>
 #include <random>
 #include <sstream>
+#include <utility>
 
 void falco::app::reload_state::initialize() {
 	std::lock_guard<std::mutex> lock(m_mutex);
@@ -49,9 +50,12 @@ falco::app::reload_state::check falco::app::reload_state::begin_check() {
 	return {++m_snapshot.started_generation, requested()};
 }
 
-void falco::app::reload_state::rejected(const check& attempt) {
+void falco::app::reload_state::rejected(const check& attempt, rejection reason) {
 	std::lock_guard<std::mutex> lock(m_mutex);
-	m_snapshot.rejected_generation = std::max(m_snapshot.rejected_generation, attempt.generation);
+	if(attempt.generation > m_snapshot.rejected_generation) {
+		m_snapshot.rejected_generation = attempt.generation;
+		m_snapshot.last_rejection = std::move(reason);
+	}
 	m_covered.store(std::max(covered(), attempt.requests), std::memory_order_release);
 }
 

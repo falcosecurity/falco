@@ -17,6 +17,7 @@ limitations under the License.
 
 #define __STDC_FORMAT_MACROS
 
+#include <algorithm>
 #include <stdio.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -498,10 +499,9 @@ static void process_inspector_events(
 	*res = result;
 }
 
-static falco::app::run_result init_stats_writer(
-        const std::shared_ptr<const stats_writer>& sw,
-        const std::shared_ptr<const falco_configuration>& config,
-        bool is_dry_run) {
+static falco::app::run_result init_stats_writer(falco::app::state& s,
+                                                const std::shared_ptr<const stats_writer>& sw) {
+	const auto& config = s.config;
 	if(!config->m_metrics_enabled) {
 		return falco::app::run_result::ok();
 	}
@@ -524,6 +524,14 @@ static falco::app::run_result init_stats_writer(
 
 	if(config->m_metrics_enabled &&
 	   !(sw->has_output() || config->m_webserver_config.m_prometheus_metrics_enabled)) {
+		// The missing output can be in either section.
+		auto files = config->config_files_of("metrics");
+		for(const auto& file : config->config_files_of("webserver")) {
+			if(std::find(files.begin(), files.end(), file) == files.end()) {
+				files.push_back(file);
+			}
+		}
+		s.set_config_inputs(files);
 		return falco::app::run_result::fatal(
 		        "Metrics are enabled with no output configured. Please enable at least one output "
 		        "channel ('metrics.output_rule', 'metrics.output_file' or "
@@ -536,7 +544,7 @@ static falco::app::run_result init_stats_writer(
 	                          " (ms)\n");
 
 	auto res = falco::app::run_result::ok();
-	if(is_dry_run) {
+	if(s.options.dry_run) {
 		return res;
 	}
 	res.success = stats_writer::init_ticker(config->m_metrics_interval, res.errstr);
@@ -549,8 +557,9 @@ falco::app::run_result falco::app::actions::process_events(falco::app::state& s)
 	s.engine->complete_rule_loading();
 
 	// Initialize stats writer
+	s.set_config_inputs(s.config->config_files_of("metrics"));
 	auto statsw = std::make_shared<stats_writer>(s.outputs, s.config, s.engine);
-	auto res = init_stats_writer(statsw, s.config, s.options.dry_run);
+	auto res = init_stats_writer(s, statsw);
 
 	if(s.options.dry_run) {
 		falco_logger::log(falco_logger::level::DEBUG, "Skipping event processing in dry-run\n");

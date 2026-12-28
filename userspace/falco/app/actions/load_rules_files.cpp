@@ -21,6 +21,7 @@ limitations under the License.
 
 #include <libsinsp/plugin_manager.h>
 
+#include <iterator>
 #include <unordered_set>
 
 using namespace falco::app;
@@ -57,15 +58,28 @@ falco::app::run_result falco::app::actions::load_rules_files(falco::app::state& 
 		           rules_contents,
 		           rc);
 	} catch(falco_exception& e) {
+		// Files are read in order, up to the first failure.
+		const auto& filenames = s.config->m_loaded_rules_filenames;
+		if(rules_contents.size() < filenames.size()) {
+			s.inputs = {{"rules", *std::next(filenames.begin(), rules_contents.size())}};
+		}
 		return run_result::fatal(e.what());
 	}
 
 	std::string err = "";
+	std::string req_err = "";
+	std::string req_filename;
 	falco_logger::log(falco_logger::level::INFO, "Loading rules from:\n");
 	for(auto& filename : s.config->m_loaded_rules_filenames) {
 		std::unique_ptr<falco::load_result> res;
 
+		s.inputs = {{"rules", filename}};
 		res = s.engine->load_rules(rc.at(filename), filename);
+		// Requirements are only cumulative: the first unsatisfied one belongs
+		// to the file that has just been loaded.
+		if(req_filename.empty() && !check_rules_plugin_requirements(s, req_err)) {
+			req_filename = filename;
+		}
 		auto priority = res->schema_validation() == yaml_helper::validation_ok
 		                        ? falco_logger::level::INFO
 		                        : falco_logger::level::WARNING;
@@ -76,6 +90,14 @@ falco::app::run_result falco::app::actions::load_rules_files(falco::app::state& 
 		if(!res->successful()) {
 			// Return the summary version as the error
 			err = res->as_string(true, rc);
+			s.input_errors = res->as_json(rc).at("errors");
+			auto& error = s.input_errors.at(0);
+			if(error.at("code") == falco::load_result::error_code_str(
+			                               falco::load_result::LOAD_ERR_COMPILE_EXTRA_OUTPUT)) {
+				// The rule is valid, unlike what the configuration adds to it.
+				s.set_config_inputs(s.config->config_files_of("append_output"));
+				error.erase("context");
+			}
 			break;
 		}
 
@@ -115,13 +137,16 @@ falco::app::run_result falco::app::actions::load_rules_files(falco::app::state& 
 	// rule definition (which is wrong anyways but currently allowed by the
 	// engine), in which case Falco would stop at the first error (which
 	// behavior we'll still want to change in the near future), not collect the
-	// plugin deps info, and the checks below will pass with success wrongly.
+	// plugin deps info, and the check done after loading each file will pass
+	// with success wrongly.
 	//
 	// todo(jasondellaluce): perform plugin deps checks inside the
 	// falco engine in the middle of the loading procedure of a rules file
-	std::string req_err = "";
-	if(!check_rules_plugin_requirements(s, req_err)) {
+	if(!req_filename.empty()) {
 		err = req_err;
+		s.inputs = {{"rules", req_filename}};
+		// The errors in the file are likely caused by the missing plugin.
+		s.input_errors.clear();
 	}
 
 	if(!err.empty()) {

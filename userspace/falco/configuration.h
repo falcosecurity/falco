@@ -122,6 +122,16 @@ public:
 
 	std::string dump();
 
+	// Apply the logging settings to the Falco and libs loggers, which are global.
+	void init_logger();
+
+	// Configuration files setting the given key, and the ones that caused the
+	// last failure of an init method. See yaml_helper.
+	std::vector<std::string> config_files_of(const std::string& key) const {
+		return m_config.files_of(key);
+	}
+	const std::vector<std::string>& failed_config_files() const { return m_config.failed_files(); }
+
 	static void read_rules_file_directory(const std::string& path,
 	                                      std::list<std::string>& rules_filenames,
 	                                      std::list<std::string>& rules_folders);
@@ -228,7 +238,13 @@ public:
 private:
 	void merge_config_files(const std::string& config_name, config_loaded_res& res);
 	void load_yaml(const std::string& config_name);
-	void init_logger();
+	// Error to throw if the value of a key is not valid.
+	std::logic_error config_error(const std::string& key, const std::string& message) const;
+	// Same, with a message starting with the files setting the key, or with
+	// config_name if there are none.
+	std::logic_error config_file_error(const std::string& config_name,
+	                                   const std::string& key,
+	                                   const std::string& message) const;
 	void load_engine_config(const std::string& config_name);
 	void init_cmdline_options(const std::vector<std::string>& cmdline_options);
 	void load_cmdline_config_files(const std::vector<std::string>& cmdline_options);

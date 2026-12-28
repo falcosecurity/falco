@@ -273,7 +273,7 @@ TEST(ReloadSignalsDeathTest, signal_during_rejected_validation_causes_another_ch
 				                first_check_started.set_value();
 				                released.wait();
 			                }
-			                app::g_reload_state.rejected(attempt);
+			                app::g_reload_state.rejected(attempt, {});
 			                checks_completed.fetch_add(1);
 			                return false;
 		                },

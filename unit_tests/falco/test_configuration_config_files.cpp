@@ -799,3 +799,221 @@ TEST(Configuration, configuration_config_files_cmdline) {
 	std::filesystem::remove("main.yaml");
 	std::filesystem::remove("conf_2.yaml");
 }
+
+static std::string init_from_file_error(const std::string& filename) {
+	falco_configuration falco_config;
+	try {
+		falco_config.init_from_file(filename, {});
+	} catch(const std::exception& e) {
+		return e.what();
+	}
+	return "";
+}
+
+TEST(Configuration, configuration_main_file_parse_error_names_file_and_cause) {
+	std::ofstream("main.yaml") << "foo: bar\nlist: [unclosed\n";
+
+	const auto err = init_from_file_error("main.yaml");
+	EXPECT_NE(err.find("main.yaml"), std::string::npos) << err;
+	EXPECT_NE(err.find("yaml-cpp: error at line"), std::string::npos) << err;
+
+	std::filesystem::remove("main.yaml");
+}
+
+TEST(Configuration, configuration_included_file_parse_error_names_file_and_cause) {
+	std::ofstream("main.yaml") << yaml_helper::configs_key << ":\n  - conf_2.yaml\n";
+	std::ofstream("conf_2.yaml") << "foo: bar\nlist: [unclosed\n";
+
+	const auto err = init_from_file_error("main.yaml");
+	EXPECT_NE(err.find("conf_2.yaml"), std::string::npos) << err;
+	EXPECT_NE(err.find("yaml-cpp: error at line"), std::string::npos) << err;
+
+	std::filesystem::remove("main.yaml");
+	std::filesystem::remove("conf_2.yaml");
+}
+
+TEST(Configuration, configuration_keys_are_traced_to_the_files_setting_them) {
+	using files = std::vector<std::string>;
+	std::ofstream("main.yaml") << yaml_helper::configs_key
+	                           << ":\n"
+	                              "  - append.yaml\n"
+	                              "  - path: override.yaml\n"
+	                              "    strategy: override\n"
+	                              "  - path: add.yaml\n"
+	                              "    strategy: add-only\n"
+	                              "  - append.yaml\n"
+	                              "kept: 1\nreplaced: 1\nfull: [a]\nempty: []\n"
+	                              "overridden: 1\npartial: {a: 1, b: 2}\n";
+	std::ofstream("append.yaml") << "full: [b]\nempty: [b]\n";
+	std::ofstream("override.yaml") << "replaced: 3\n";
+	std::ofstream("add.yaml") << "replaced: 4\nadded: 4\nkept: 4\n";
+
+	falco_configuration falco_config;
+	ASSERT_NO_THROW(falco_config.init_from_file("main.yaml", {"overridden=2", "partial.a=2"}));
+	EXPECT_EQ(falco_config.config_files_of("kept"), files({"main.yaml"}));
+	EXPECT_EQ(falco_config.config_files_of("replaced"), files({"override.yaml"}));
+	EXPECT_EQ(falco_config.config_files_of("full"), files({"main.yaml", "append.yaml"}));
+	EXPECT_EQ(falco_config.config_files_of("empty"), files({"append.yaml"}));
+	EXPECT_EQ(falco_config.config_files_of("added"), files({"add.yaml"}));
+	EXPECT_EQ(falco_config.config_files_of("overridden"), files({}));
+	EXPECT_EQ(falco_config.config_files_of("partial.b"), files({"main.yaml"}));
+	EXPECT_EQ(falco_config.config_files_of("unknown"), files({}));
+
+	for(const auto* file : {"main.yaml", "append.yaml", "override.yaml", "add.yaml"}) {
+		std::filesystem::remove(file);
+	}
+}
+
+TEST(Configuration, failures_are_traced_to_the_files_causing_them) {
+	using files = std::vector<std::string>;
+	const std::string main = "config_files: [bad.yaml, last.yaml]\n";
+	const auto expect_failure = [](const std::string& config,
+	                               const std::string& bad,
+	                               const std::vector<std::string>& options,
+	                               const files& expected) {
+		SCOPED_TRACE(config + bad);
+		std::ofstream("main.yaml") << config;
+		std::ofstream("bad.yaml") << bad;
+		falco_configuration falco_config;
+		EXPECT_ANY_THROW(falco_config.init_from_file("main.yaml", options));
+		EXPECT_EQ(falco_config.failed_config_files(), expected);
+	};
+	std::ofstream("last.yaml") << "json_output: true\n";
+
+	expect_failure("broken: [\n", "", {}, {"main.yaml"});
+	expect_failure("not a map\n", "", {}, {"main.yaml"});
+	expect_failure("not a map\n", "", {"config_files=bad.yaml"}, {"main.yaml"});
+	// Other documents without keys are accepted, and the defaults are used.
+	for(const auto* config : {"", "- item\n"}) {
+		SCOPED_TRACE(config);
+		std::ofstream("main.yaml") << config;
+		falco_configuration falco_config;
+		EXPECT_NO_THROW(falco_config.init_from_file("main.yaml", {}));
+		EXPECT_TRUE(falco_config.failed_config_files().empty());
+	}
+	for(const auto* bad : {
+	            "broken: [\n",
+	            "config_files: [other.yaml]\n",
+	            "log_level: bogus\n",
+	            "libs_logger: {severity: bogus}\n",
+	            "engine: scalar\n",
+	            "engine: {kind: bogus}\n",
+	            "engine: {kind: replay}\n",
+	            "rules_files: [a.yaml]\nrules_file: [b.yaml]\n",
+	            "rules_files: [{not: scalar}]\n",
+	            "file_output: {enabled: true}\n",
+	            "program_output: {enabled: true}\n",
+	            "http_output: {enabled: true}\n",
+	            "rule_matching: bogus\n",
+	            "priority: bogus\n",
+	            "webserver: {listen_address: bogus}\n",
+	            "reload_control: {enabled: true, socket: relative}\n",
+	            "syscall_event_drops: {actions: [bogus]}\n",
+	            "syscall_event_drops: {actions: [ignore, log]}\n",
+	            "syscall_event_drops: {actions: [ignore, alert]}\n",
+	            "syscall_event_drops: {threshold: 2}\n",
+	            "syscall_event_timeouts: {max_consecutives: 0}\n",
+	            "metrics: {interval: 99999999999999999999999ms}\n",
+	            "capture: {mode: bogus}\n",
+	            "plugins: [{name: incomplete}]\n",
+	            "load_plugins: [undefined]\n",
+	    }) {
+		expect_failure(main, bad, {}, {"bad.yaml"});
+	}
+
+	// The directive is wrong, not the file included before it.
+	expect_failure("config_files: [bad.yaml, main.yaml]\n", "", {}, {"main.yaml"});
+#ifdef __linux__
+	// Same for a path that can not be checked.
+	expect_failure("config_files: [bad.yaml, " + std::string(300, 'a') + "]\n",
+	               "",
+	               {},
+	               {"main.yaml"});
+#endif
+	// Options do not change across reloads, but files can break them.
+	expect_failure(main, "engine: scalar\n", {"engine.kind=nodriver"}, {"bad.yaml"});
+	expect_failure(main, "engine: scalar\n", {"engine.kind={a: b}"}, {"bad.yaml"});
+	// No file is responsible for a wrong option.
+	expect_failure(main, "", {"malformed"}, {});
+	expect_failure(main, "priority: debug\n", {"priority=bogus"}, {});
+
+	for(const auto* file : {"main.yaml", "bad.yaml", "last.yaml"}) {
+		std::filesystem::remove(file);
+	}
+}
+
+TEST(Configuration, errors_name_the_files_setting_the_key) {
+	const auto expect_error = [](const std::string& bad,
+	                             const std::vector<std::string>& options,
+	                             const std::string& expected) {
+		SCOPED_TRACE(bad);
+		std::ofstream("main.yaml") << "config_files: [bad.yaml, last.yaml]\n"
+		                              "plugins: [{name: valid, library_path: valid.so}]\n";
+		std::ofstream("bad.yaml") << bad;
+		std::ofstream("last.yaml") << "json_output: true\n";
+		falco_configuration falco_config;
+		try {
+			falco_config.init_from_file("main.yaml", options);
+			ADD_FAILURE() << "the configuration has been accepted";
+		} catch(const std::exception& e) {
+			EXPECT_EQ(std::string(e.what()).rfind(expected, 0), 0) << e.what();
+		}
+	};
+
+	for(const auto* bad : {
+	            "engine: {kind: bogus}\n",
+	            "engine: {kind: replay}\n",
+	            "rules_files: [a.yaml]\nrules_file: [b.yaml]\n",
+	            "file_output: {enabled: true}\n",
+	            "program_output: {enabled: true}\n",
+	            "http_output: {enabled: true}\n",
+	            "webserver: {listen_address: bogus}\n",
+	            "syscall_event_drops: {actions: [bogus]}\n",
+	            "syscall_event_drops: {actions: [ignore, log]}\n",
+	            "syscall_event_drops: {actions: [ignore, alert]}\n",
+	            "syscall_event_drops: {threshold: 2}\n",
+	            "syscall_event_timeouts: {max_consecutives: 0}\n",
+	            "capture: {mode: bogus}\n",
+	    }) {
+		expect_error(bad, {}, "Error reading config file (bad.yaml): ");
+	}
+	// Merged lists can come from more than one file.
+	expect_error("plugins: [{name: incomplete}]\n",
+	             {},
+	             "Error reading config file (main.yaml, bad.yaml): ");
+	// Without a file setting the key, refer to the main one.
+	expect_error("", {"engine.kind=bogus"}, "Error reading config file (main.yaml): ");
+
+	for(const auto* file : {"main.yaml", "bad.yaml", "last.yaml"}) {
+		std::filesystem::remove(file);
+	}
+}
+
+TEST(Configuration, logging_settings_can_be_applied_again) {
+	falco_configuration in_use, rejected;
+	in_use.init_from_content(
+	        "log_level: debug\n"
+	        "log_stderr: true\n"
+	        "log_syslog: false\n"
+	        "libs_logger: {enabled: true, severity: error}\n",
+	        {});
+	for(const auto* libs_logger : {"{enabled: false}", "{enabled: true, severity: trace}"}) {
+		SCOPED_TRACE(libs_logger);
+		EXPECT_ANY_THROW(rejected.init_from_content(
+		        "log_level: emergency\npriority: bogus\nlibs_logger: " + std::string(libs_logger) +
+		                "\n",
+		        {}));
+		ASSERT_EQ(falco_logger::current_level, falco_logger::level::EMERG);
+
+		in_use.init_logger();
+		EXPECT_EQ(falco_logger::current_level, falco_logger::level::DEBUG);
+		EXPECT_TRUE(falco_logger::log_stderr);
+		EXPECT_FALSE(falco_logger::log_syslog);
+		testing::internal::CaptureStderr();
+		libsinsp_logger()->log("libs error", sinsp_logger::SEV_ERROR);
+		libsinsp_logger()->log("libs trace", sinsp_logger::SEV_TRACE);
+		const auto logged = testing::internal::GetCapturedStderr();
+		EXPECT_NE(logged.find("[libs]: libs error"), std::string::npos) << logged;
+		EXPECT_EQ(logged.find("libs trace"), std::string::npos) << logged;
+	}
+}
